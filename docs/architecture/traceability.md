@@ -1,0 +1,83 @@
+# Requirements traceability matrix
+
+Current milestone: M1
+
+Each requirement maps to the module that implements it, the invariant that must hold, the
+automated test that proves it, and the milestone gate where it must be proven. Source:
+architecture v2.1 section 1 (FR, NFR) and the v2.1.1 addendum sections 7 and 9 (rows with
+`A-` ids).
+
+`scripts/check_traceability.py` runs in CI and fails when:
+
+- a row gated at or before the current milestone is still `planned`;
+- a row marked `tested` has no test carrying `@pytest.mark.req("<Id>")`;
+- a test references an id that is not in this table;
+- an FR or NFR id from the SRS is missing.
+
+Status values: `planned` (not built yet), `tested` (automated test referenced below),
+`ci` (verified by a named CI job), `manual` (verified by a signed checklist or runbook).
+A `planned` row may already have early tests (for example schema constraints); the row turns
+`tested` when its gate's full test set exists. Update `Current milestone` when a gate passes.
+
+## Functional requirements
+
+| Id | Requirement | Module | Constraint or invariant | Automated test | Gate | Status |
+|---|---|---|---|---|---|---|
+| FR-01 | Instrument master and NSE calendar refreshed daily | jobs, calendar | Calendar matches NSE for the test year | Calendar holiday, special session and half-day cases | M2 | planned |
+| FR-02 | Daily tradable universe snapshot; point-in-time F&O membership | universe, persistence | No overlapping membership periods (exclusion constraint) | Membership overlap (schema, M1); universe rules | M2, M4 | planned |
+| FR-03 | Ticks to validated 1-minute bars | marketdata | Volumes never negative; bar immutable after close | Five bar-volume cases (addendum P1-02) | M2 | planned |
+| FR-04 | Historical 1-minute candles | jobs, marketdata | Idempotent upsert by source; monthly partitions | Candle partition (schema, M1); backfill repair | M2 | planned |
+| FR-05 | Versioned, deterministic strategies on closed bars | strategy | Closed bars only; no broker or database imports (import-linter) | Golden backtests | M3 | planned |
+| FR-06 | Pre-trade risk validation before any order exists | risk | Exposure includes working and UNKNOWN orders | Many signals on one bar | M4 | planned |
+| FR-07 | Position sizing from risk, stop distance, exposure | risk | Exposure at or under the cap | Many signals on one bar | M4 | planned |
+| FR-08 | Limit entries; one protective stop per position; partial fills | oms, broker | One exit-side order per position | Partial fill then cancel then late fill | M4 | planned |
+| FR-09 | Flat before MIS square-off | calendar, oms | Flatten from 15:10; critical alert at 15:15; next session blocked until resolved | Flatten with an unfillable position | M4 | planned |
+| FR-10 | No duplicate orders across retries, restarts, reconnects | oms, broker.kite, persistence | Unique client_order_id, broker_order_id, (position, leg, exit_seq), broker_trade_id | Duplicate-id constraints (schema, M1); timeout then late acceptance; restart mid-submit | M4 | planned |
+| FR-11 | Reconciliation at start-up, every minute, end of day | reconcile | Any mismatch trips the breaker | Unknown broker position; missing internal position | M4, M6 | planned |
+| FR-12 | Kill switch from Telegram, CLI and API | api, engine, oms | Command row processed with an audit event | Kill with open positions and working orders | M4 | planned |
+| FR-13 | Automatic breakers halt entries | risk | Breaker trip is an event; entries blocked | Each breaker fired in a scenario | M4 | planned |
+| FR-14 | Alerts for fills, breakers, errors, login, end of day | alerts | Alert row commits with its cause (outbox) | Outbox retry; alert sent after commit only | M4 | planned |
+| FR-15 | Append-only audit trail | persistence | No UPDATE or DELETE on event tables (trigger and grants) | Append-only and role tests (schema, M1); order state rebuilt from events | M4 | planned |
+| FR-16 | Same code in backtest, paper and live | engine, strategy, backtest | Clock and broker injected | Golden backtests; replay of consumed bars | M3, M6 | planned |
+| FR-17 | Daily ledger and venture ledger; Rs 25,000 stop latches | risk, persistence | Latch row; code ceiling Rs 25,000 | Venture stop survives restart | M4 | planned |
+| FR-18 | Reproducible research runs | backtest | Holdout spent once per strategy family; config versions immutable | Holdout uniqueness (schema, M1); bootstrap and holdout tests | M3 | planned |
+
+## Non-functional requirements
+
+| Id | Requirement | Module | Constraint or invariant | Automated test | Gate | Status |
+|---|---|---|---|---|---|---|
+| NFR-01 | No order without a persisted intent | oms, persistence | Order row committed before the broker call | Crash between intent and call | M4 | planned |
+| NFR-02 | Unknown state blocks entries | risk, oms | UNKNOWN, mismatch or stale data blocks entries | Fault scenarios, section 9 | M4 | planned |
+| NFR-03 | Bar close to order under 500 ms p99 | engine | Latency budget | Full-day replay at 50x | M4 | planned |
+| NFR-04 | Restart and recover in under 60 s | engine, deploy | Start-up reconciliation before trading | Mid-session restart | M4, M6 | planned |
+| NFR-05 | Engine needs only PostgreSQL and the broker | engine | API, alerts can be down | Engine runs with API stopped | M4 | planned |
+| NFR-06 | Under Kite rate limits | broker.kite | Client-side token bucket | HTTP 429 bursts | M4 | planned |
+| NFR-07 | Secrets never in code, git or logs | settings, observability | Redaction filter on all log output; YAML refuses secret keys | `tests/unit/test_logging.py`, `tests/unit/test_settings.py`; gitleaks CI job | M1 | tested |
+| NFR-08 | Point-in-time recovery, lose at most 5 minutes | deploy | WAL archiving, nightly base backup | Weekly restore test | M5 | planned |
+| NFR-09 | One correlation id from bar to fill | observability, engine | Every log line and event carries it | Trace one trade end to end | M4 | planned |
+| NFR-10 | Determinism: pure strategy and risk, injected clock | clock, strategy, risk | No wall clock outside `algot.clock` | Golden backtests | M3 | planned |
+| NFR-11 | Compliance: under 10 orders/s, static IP, no market orders | broker, persistence, (process) | MARKET and SL-M not representable (schema check) | Market-order rejection (schema, M1); signed checklist | M4, M5 | planned |
+| NFR-12 | Typed Python, 90% coverage on core, ADRs | (repo) | mypy strict, ruff, import-linter, coverage gate | CI job `checks` and `tests` | M1 | ci |
+| NFR-13 | Running costs under about Rs 3,000 a month | persistence, (process) | Running costs count toward the venture stop | Monthly review | M5 | planned |
+
+## Addendum rows
+
+| Id | Requirement | Module | Constraint or invariant | Automated test | Gate | Status |
+|---|---|---|---|---|---|---|
+| A-SINGLE-ENGINE | Only one engine trades | engine | Advisory lock held for the process lifetime; orders stop when it is lost | `tests/integration/test_engine_lock.py`: second engine; lock connection killed idle and mid-order; SIGKILL releases | M1, M4 | tested |
+| A-HARD-CEILINGS | Limits above code ceilings are refused | settings, risk | Venture stop, positions, notional, leverage, order window, MIS only | `tests/unit/test_settings.py` (config, M1); runtime checks in risk (M4) | M1, M4 | tested |
+| A-UNKNOWN-LIVE | UNKNOWN treated as live | oms, risk | Exposure query includes UNKNOWN orders | Same-bar signals with an UNKNOWN entry | M4 | planned |
+| A-ONE-EXIT-ORDER | One exit-side order per position | oms | At most one working exit-side order per position | Stop fills during a target modify | M4 | planned |
+| A-EXIT-PRICING | Exit price policy | oms | Exits bypass the entry collar, never the circuit band; side-aware ladder | Gap exit; ladder steps; stale depth and LTP; modify rejected | M4 | planned |
+| A-POSITION-FROM-EXECUTIONS | Position from signed executions | domain, oms, persistence | Net quantity equals the sum of signed_qty; sign matches order side | Execution sign trigger (schema, M1); P0-02 examples and property tests | M4 | planned |
+| A-DUAL-EXIT | Dual-exit handling | oms, reconcile | REVERSED detected within 5 s, flatten within 1 s (targets) | Four dual-exit scenarios | M4 | planned |
+| A-INCIDENT | Incident sizing from broker net quantity | oms, reconcile | Closure needs two clean reconciliations 5 s apart | Remainder fill after STOP_UNKNOWN; restart mid-incident | M4 | planned |
+| A-IDENTITY | Retry identity | oms, persistence | A lost place response never allocates a new sequence | Lost response keeps original identity | M4 | planned |
+| A-ACCOUNT | Non-AlgoT positions block entries | reconcile | Account is AlgoT-only in market hours | Non-AlgoT position blocks entries | M4 | planned |
+| A-DAY-END | Day-end escalation | calendar, oms | Position open at 15:15 alerts and blocks next session | Open position at 15:15 | M4 | planned |
+| A-DATA-PROVENANCE | Data provenance | marketdata, jobs | Live bars never overwritten; corrections logged; data hash on every run | Golden backtest includes data hash | M2, M3 | planned |
+| A-COMPLETENESS | Data completeness categories | marketdata, jobs | Unresolved minutes stay in the denominator | Five-category completeness report | M2 | planned |
+| A-FILTER-EVIDENCE | Historical filter evidence | backtest, universe | Instrument-day without F&O evidence excluded | Verified and estimated labels in report | M3 | planned |
+| A-STATISTICS | Statistical method | backtest | Pigeonhole bootstrap lower bound; holdout once per family | Hand-computed bootstrap case; second holdout refused | M3 | planned |
+| A-BROKER-TEST-ISOLATION | Broker test orders isolated | cli, oms, persistence | Tag prefix S or T matches run mode (trigger) | Tag-mode trigger (schema, M1); window refuses non-flat account | M6 | planned |
+| A-COMPLIANCE | Compliance evidence | (process) | Signed checklist from primary sources, incl. NSE Circular 58/2026 | Not automated | M5 | manual |

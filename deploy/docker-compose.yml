@@ -1,0 +1,50 @@
+# Development stack: PostgreSQL 16 plus the engine skeleton.
+#   docker compose -f deploy/docker-compose.yml up -d postgres
+#   docker compose -f deploy/docker-compose.yml run --rm engine-migrate
+#   docker compose -f deploy/docker-compose.yml up engine
+# Production adds the API, jobs, Caddy, WAL archiving and Tailscale (M5).
+name: algot
+
+services:
+  postgres:
+    # postgres:16-bookworm, digest checked 7 Dec 2026.
+    image: postgres:16-bookworm@sha256:cd0e9518bda5f2ea667ff84d22795d089720c883f288e215d97ce57437e8ef37
+    environment:
+      POSTGRES_USER: algot
+      POSTGRES_PASSWORD: ${ALGOT_DEV_DB_PASSWORD:-algot}
+      POSTGRES_DB: algot
+    ports:
+      - "127.0.0.1:5432:5432"   # loopback only
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U algot"]
+      interval: 5s
+      retries: 10
+
+  engine-migrate:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    entrypoint: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment:
+      ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  engine:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command: ["engine", "--env", "paper"]
+    environment:
+      ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: on-failure
+    stop_grace_period: 15s
+
+volumes:
+  pgdata:
