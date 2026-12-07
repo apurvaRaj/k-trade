@@ -32,6 +32,7 @@ from sqlalchemy import (
     MetaData,
     Numeric,
     PrimaryKeyConstraint,
+    Table,
     Text,
     Time,
     UniqueConstraint,
@@ -171,7 +172,11 @@ class Candle1m(Base):
     unattributed_volume: Mapped[int] = mapped_column(BigInteger, server_default="0")
     quality_flags: Mapped[int] = mapped_column(server_default="0")
     incomplete_reason: Mapped[str | None]
+    # When this row was last written, and the events row of the ingestion that wrote it
+    # (provenance). For kite_hist rows, ingested_at is also the date as of which Kite had
+    # adjusted the prices for corporate actions (ADR-0016).
     ingested_at: Mapped[datetime] = _created_at()
+    ingest_event_id: Mapped[int | None] = mapped_column(BigInteger)
 
     __table_args__ = (
         PrimaryKeyConstraint("instrument_token", "source", "ts"),
@@ -215,12 +220,18 @@ def _membership_exclusion(table: str, *equal_columns: str) -> ExcludeConstraint:
 
 
 class FoMembership(Base):
-    """Point-in-time F&O eligibility (to_date NULL = still eligible)."""
+    """Point-in-time F&O eligibility (to_date NULL = still eligible).
+
+    Keyed by NSE symbol, because members that have since been delisted have no Kite
+    instrument; instrument_token is NULL for them, which is what the survivorship part of the
+    completeness report counts (ADR-0017).
+    """
 
     __tablename__ = "fo_membership"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    instrument_token: Mapped[int] = mapped_column(
+    tradingsymbol: Mapped[str]
+    instrument_token: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("instruments.instrument_token")
     )
     from_date: Mapped[date]
@@ -230,6 +241,39 @@ class FoMembership(Base):
     __table_args__ = (
         CheckConstraint("to_date IS NULL OR to_date >= from_date", name="valid_range"),
         _membership_exclusion("fo_membership", "instrument_token"),
+        ExcludeConstraint(
+            ("tradingsymbol", "="),
+            (text("daterange(from_date, to_date, '[]')"), "&&"),
+            using="gist",
+            name="ex_fo_membership_symbol_no_overlap",
+        ),
+    )
+
+
+class MarketHalt(Base):
+    """Exchange halt or circuit-lock interval (instrument_token NULL = market-wide halt).
+
+    Loaded from NSE notices or band files; the completeness report puts minutes inside these
+    intervals in their own category (addendum P1-03).
+    """
+
+    __tablename__ = "market_halts"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    instrument_token: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("instruments.instrument_token")
+    )
+    kind: Mapped[str]
+    start_ts: Mapped[datetime]
+    end_ts: Mapped[datetime]
+    source: Mapped[str]
+    note: Mapped[str | None]
+    created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        CheckConstraint(_in("kind", ("HALT", "CIRCUIT_LOCK")), name="kind"),
+        CheckConstraint("end_ts > start_ts", name="valid_range"),
+        Index(None, "instrument_token", "start_ts"),
     )
 
 
@@ -661,3 +705,11 @@ class BrokerSession(Base):
 
 APPEND_ONLY_TABLES = ("order_events", "events")
 IMMUTABLE_TABLES = ("config_versions",)
+
+
+def table_of(model: type[Base]) -> Table:
+    """The Core table of a model, typed for insert/update/select in jobs."""
+    table = model.__table__
+    if not isinstance(table, Table):  # pragma: no cover - every model maps a table
+        raise TypeError(f"{model.__name__} is not mapped to a table")
+    return table

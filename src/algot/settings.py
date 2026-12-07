@@ -154,6 +154,17 @@ class EngineConfig(_Section):
     shutdown_timeout_seconds: float = Field(gt=0)
 
 
+class MarketDataConfig(_Section):
+    """Bar building, historical ingestion and comparison (M2)."""
+
+    bar_close_delay_seconds: float = Field(default=2, gt=0, le=10)
+    reset_alert_count: int = Field(default=3, ge=1)
+    jump_exclude_pct: Decimal = Field(default=Decimal("10"), gt=0)
+    volume_tolerance_pct: Decimal = Field(default=Decimal("5"), ge=0)
+    hist_start: str = "2023-01-01"  # earliest date the backfill asks Kite for
+    data_dir: str = "var/data"  # tick recordings, bhavcopies, reports (relative to repo root)
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     json_format: bool = True
@@ -169,6 +180,7 @@ class AppConfig(_Section):
     session: SessionConfig
     exit_pricing: ExitPricingConfig
     engine: EngineConfig
+    market_data: MarketDataConfig = MarketDataConfig()
     logging: LoggingConfig = LoggingConfig()
 
     @model_validator(mode="after")
@@ -189,6 +201,7 @@ class Secrets(BaseSettings):
     database_url: SecretStr | None = None
     kite_api_key: SecretStr | None = None
     kite_api_secret: SecretStr | None = None
+    kite_access_token: SecretStr | None = None  # today's session token (manual login, ADR-0012)
     telegram_bot_token: SecretStr | None = None
     operator_api_token: SecretStr | None = None
 

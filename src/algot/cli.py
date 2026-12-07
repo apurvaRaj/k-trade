@@ -3,6 +3,10 @@
 M1 commands:
   algot config validate --env paper      validate config, print its hash
   algot engine --env paper               run the engine skeleton until SIGTERM
+
+M2 commands (market data; see docs/marketdata.md):
+  algot data <calendar-sync|instruments-sync|backfill|fo-membership|corporate-actions|
+              halts|record|eod|completeness> --env paper [...]
 Live mode additionally needs --confirm-live.
 """
 
@@ -14,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from algot.engine.app import ExitCode, run_engine
+from algot.marketdata import cli as data_cli
 from algot.observability import configure_logging
 from algot.settings import ENVIRONMENTS, ConfigError, Settings, load_settings
 
@@ -38,6 +43,7 @@ def _parser() -> argparse.ArgumentParser:
     common(config_sub.add_parser("validate", help="validate config and print its hash"))
 
     common(sub.add_parser("engine", help="run the trading engine"))
+    data_cli.add_parser(sub, common)
     return parser
 
 
@@ -68,6 +74,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return int(ExitCode.CONFIG_ERROR)
+    if args.command == "data":
+        try:
+            return data_cli.run(args, settings)
+        except ConfigError as exc:
+            print(f"config error: {exc}", file=sys.stderr)
+            return int(ExitCode.CONFIG_ERROR)
     return run_engine(settings)
 
 

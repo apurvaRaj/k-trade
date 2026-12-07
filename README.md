@@ -5,8 +5,10 @@ short MIS, unattended in market hours, with deterministic risk controls. Rs 1 la
 1x leverage, and a Rs 25,000 venture stop that includes running costs. No LLM in the signal,
 risk or order path.
 
-Current milestone: **M1 Foundation**. There is no strategy, backtest or broker code yet,
-and no path that can place an order.
+Current milestone: **M1 Foundation** passed; **M2 Market data** is built and waits for its
+real-data gate (Kite credentials). There is no strategy or backtest code yet, and no path that
+can place an order: the broker code reads market data only. See
+[docs/marketdata.md](docs/marketdata.md) for the market-data jobs.
 
 ## Quick start
 

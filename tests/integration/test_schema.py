@@ -342,7 +342,9 @@ def test_holdout_spent_once_per_strategy_family(conn: Connection) -> None:
 def test_membership_periods_cannot_overlap(conn: Connection, table: str) -> None:
     _seed(conn)
     extra_col, extra_val = (
-        ("", "") if table == "fo_membership" else (", index_name", ", 'NIFTY500'")
+        (", tradingsymbol", ", 'RELIANCE'")
+        if table == "fo_membership"
+        else (", index_name", ", 'NIFTY500'")
     )
     sql = (
         f"INSERT INTO {table} (instrument_token, from_date, to_date, source{extra_col})"
@@ -409,4 +411,4 @@ def test_downgrade_and_upgrade_round_trip(db_url: str, migrated_db: Engine) -> N
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     with migrated_db.connect() as connection:
-        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0001"
+        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0002"

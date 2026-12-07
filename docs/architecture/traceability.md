@@ -23,10 +23,10 @@ A `planned` row may already have early tests (for example schema constraints); t
 
 | Id | Requirement | Module | Constraint or invariant | Automated test | Gate | Status |
 |---|---|---|---|---|---|---|
-| FR-01 | Instrument master and NSE calendar refreshed daily | jobs, calendar | Calendar matches NSE for the test year | Calendar holiday, special session and half-day cases | M2 | planned |
-| FR-02 | Daily tradable universe snapshot; point-in-time F&O membership | universe, persistence | No overlapping membership periods (exclusion constraint) | Membership overlap (schema, M1); universe rules | M2, M4 | planned |
-| FR-03 | Ticks to validated 1-minute bars | marketdata | Volumes never negative; bar immutable after close | Five bar-volume cases (addendum P1-02) | M2 | planned |
-| FR-04 | Historical 1-minute candles | jobs, marketdata | Idempotent upsert by source; monthly partitions | Candle partition (schema, M1); backfill repair | M2 | planned |
+| FR-01 | Instrument master and NSE calendar refreshed daily | marketdata.calendar, marketdata.instruments | Calendar matches NSE for the test year | `tests/unit/marketdata/test_calendar.py` (holidays, weekends, special, Muhurat, breaks); calendar and instrument sync in `tests/integration/test_marketdata_db.py` | M2 | tested |
+| FR-02 | Daily tradable universe snapshot; point-in-time F&O membership | marketdata.fo_membership (M2), universe (M4) | No overlapping membership periods per token and per symbol (exclusion constraints); a day without bhavcopy evidence is never a member day | Membership overlap (schema); bhavcopy parsing and periods (M2); universe rules (M4) | M2, M4 | planned |
+| FR-03 | Ticks to validated 1-minute bars | marketdata.bars, marketdata.live, broker.kite | Volumes never negative; bar immutable after close; sum(volume + unattributed) conserves cumulative volume | `tests/unit/marketdata/test_bars.py` (five P1-02 cases plus property test), `test_live_feed.py` | M2 | tested |
+| FR-04 | Historical 1-minute candles | marketdata.historical, broker.kite | Idempotent upsert by source; monthly partitions | Candle partition (schema); `tests/contract/test_market_data_contract.py`; ingestion and backfill in `tests/integration/test_marketdata_db.py` | M2 | tested |
 | FR-05 | Versioned, deterministic strategies on closed bars | strategy | Closed bars only; no broker or database imports (import-linter) | Golden backtests | M3 | planned |
 | FR-06 | Pre-trade risk validation before any order exists | risk | Exposure includes working and UNKNOWN orders | Many signals on one bar | M4 | planned |
 | FR-07 | Position sizing from risk, stop distance, exposure | risk | Exposure at or under the cap | Many signals on one bar | M4 | planned |
@@ -75,8 +75,8 @@ A `planned` row may already have early tests (for example schema constraints); t
 | A-IDENTITY | Retry identity | oms, persistence | A lost place response never allocates a new sequence | Lost response keeps original identity | M4 | planned |
 | A-ACCOUNT | Non-AlgoT positions block entries | reconcile | Account is AlgoT-only in market hours | Non-AlgoT position blocks entries | M4 | planned |
 | A-DAY-END | Day-end escalation | calendar, oms | Position open at 15:15 alerts and blocks next session | Open position at 15:15 | M4 | planned |
-| A-DATA-PROVENANCE | Data provenance | marketdata, jobs | Live bars never overwritten; corrections logged; data hash on every run | Golden backtest includes data hash | M2, M3 | planned |
-| A-COMPLETENESS | Data completeness categories | marketdata, jobs | Unresolved minutes stay in the denominator | Five-category completeness report | M2 | planned |
+| A-DATA-PROVENANCE | Data provenance | marketdata, backtest | Live bars never overwritten; corrections logged before update; every bar points to its ingestion event; data hash on every run | M2: live insert-only, correction log, `candle_data_hash` (`tests/integration/test_marketdata_db.py`); M3: golden backtest includes data hash | M2, M3 | planned |
+| A-COMPLETENESS | Data completeness categories | marketdata.completeness | Unresolved minutes stay in the denominator; no-trade only with live evidence | `tests/unit/marketdata/test_classification.py`; report in `tests/integration/test_marketdata_db.py` | M2 | tested |
 | A-FILTER-EVIDENCE | Historical filter evidence | backtest, universe | Instrument-day without F&O evidence excluded | Verified and estimated labels in report | M3 | planned |
 | A-STATISTICS | Statistical method | backtest | Pigeonhole bootstrap lower bound; holdout once per family | Hand-computed bootstrap case; second holdout refused | M3 | planned |
 | A-BROKER-TEST-ISOLATION | Broker test orders isolated | cli, oms, persistence | Tag prefix S or T matches run mode (trigger) | Tag-mode trigger (schema, M1); window refuses non-flat account | M6 | planned |
