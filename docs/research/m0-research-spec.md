@@ -1,10 +1,10 @@
 # AlgoT M0 Research Specification v1.0
 
-Status: **draft for Raj's sign-off** · Date: 7 Dec 2026 · Milestone: M0 · Readable copy: https://claude.ai/artifact/8QnspG39vSNyeKcSW6jGcJ
+Status: **frozen, signed off by Raj on 7 Dec 2026** · Date: 7 Dec 2026 · Milestone: M0 · Readable copy: https://claude.ai/artifact/8QnspG39vSNyeKcSW6jGcJ
 
 This document freezes what M3 will test and how a strategy passes. It implements the M0 row of the architecture roadmap (v2.1, section 10) as amended by the v2.1.1 Approval Addendum. Where this spec and those documents differ, the addendum wins, then v2.1, then this spec; any conflict found later is fixed here by a new spec version.
 
-No backtest code is written until Raj signs off this version. After sign-off, any change to a rule or a frozen value creates spec v1.1 (or later) and re-runs every affected backtest. A family whose holdout has been spent cannot be re-tested on that period under any version.
+Raj signed off this version on 7 Dec 2026 (section 12), so backtest work may start. From now on, any change to a rule or a frozen value creates spec v1.1 (or later) and re-runs every affected backtest. A family whose holdout has been spent cannot be re-tested on that period under any version.
 
 ## 0. Summary
 
@@ -12,9 +12,9 @@ No backtest code is written until Raj signs off this version. After sign-off, an
 - One trade per instrument per day per family. Signals on closed 1-minute bars only. Entries and exits are limit orders, executed from the next bar.
 - Risk per trade ₹500 (0.5% of ₹1 lakh), at most ₹33,000 notional per position, at most 3 positions, daily loss cap ₹1,500. Capital is fixed at ₹1 lakh for research (no compounding).
 - Costs: Zerodha's published intraday charges (about 0.106% of notional per round trip at ₹33,000) plus a spread and slippage model in three liquidity buckets. Stress: spread ×2, slippage ×1.5.
-- Acceptance per family, as approved: ≥ 300 out-of-sample trades, profit factor ≥ 1.2 at base costs and > 1.0 under stress, two-way (day × instrument) bootstrap lower bound on expectancy > 0, ≥ 8 walk-forward windows with ≥ 2/3 positive, one holdout run per family, ±20% parameter robustness, ≤ 15% of profit from any one instrument, max drawdown < ₹10,000.
+- Acceptance per family, as approved: ≥ 300 out-of-sample trades, profit factor ≥ 1.2 at base costs and > 1.0 under stress, two-way (day × instrument) bootstrap lower bound on expectancy > 0, ≥ 8 walk-forward windows with ≥ 2/3 positive, one holdout run per family, ±20% parameter robustness, ≤ 15% of profit from any one instrument, max drawdown < ₹10,000, and (decided at sign-off) monthly net profit above running costs.
 - Each family has a small, counted search grid (54 combinations per side). Everything else is frozen.
-- Section 12 lists three points for Raj to decide at sign-off.
+- Section 12 records Raj's sign-off decisions, including the running-cost gate A10.
 
 ## 1. Scope and sources
 
@@ -351,6 +351,7 @@ Approved in v2.1 section 10 and addendum P0-09, stated here as the M3 gate. Metr
 | A7 | Concentration | No single instrument contributes more than 15% of net OOS profit |
 | A8 | Drawdown | Maximum drawdown of the stitched OOS equity curve < ₹10,000 at planned size |
 | A9 | Tradability | Results shown for verified-label trades; estimated filters named |
+| A10 | Running costs | Mean net OOS P&L per calendar month at planned size, over the walk-forward test windows, exceeds monthly running costs: Kite Connect ₹500 plus the VPS's actual monthly bill, as recorded in the venture ledger. |
 
 Reported with every result, not gated: trade, day and instrument counts per side; bootstrap method and seed; a 5-day moving-block bootstrap as a sensitivity; results by side, by month, by liquidity bucket, by time of entry, by exit reason, by gap size, by expiry day vs other days; Nifty 500 benchmark; with and without the index filter; longest losing streak; worst days; tail losses; skipped-signal counts by reason; survivorship cohorts; search count; stress and double-cost results; worst cumulative loss against the ₹25,000 venture stop.
 
@@ -368,13 +369,15 @@ As approved (addendum section 1, P0-05 and section 5), per family that passes M3
 
 These prove operational readiness, not statistical significance.
 
-## 12. Points for Raj at sign-off
+## 12. Sign-off decisions
 
-1. **Running costs (recommend adding as a gate).** Kite Connect (₹500 a month) and the VPS count against the ₹25,000 venture stop but not inside a trade's P&L. A family could pass A1 to A8 and still earn less than it costs to run. Recommendation: add A10, "mean OOS net P&L per month at planned size exceeds monthly running costs". Without your decision it is reported, not gated.
-2. **Counting the 300 trades.** The approved rule counts walk-forward and holdout trades together, while the bootstrap uses walk-forward trades only. With about 6 months of holdout, roughly a fifth of the 300 could come from the holdout. Recommendation: keep as approved; the bootstrap already guards the walk-forward sample.
-3. **Short-side time exit at 14:50.** This spec makes shorts exit 10 minutes earlier than longs because an uncovered MIS short goes to the exchange auction. Confirm, or ask for both at 15:00.
+Raj signed off this spec on 7 Dec 2026 ("M0 signed off and all 3 yes") and decided the three open points:
 
-Sign-off: reply "M0 signed off" in the project (optionally with your choices on the three points). The spec is then frozen as v1.0.
+1. **Running-cost gate: adopted as A10.** Kite Connect (₹500 a month) and the VPS count against the ₹25,000 venture stop but not inside a trade's P&L, so a family must also earn more than it costs to run (section 10, A10).
+2. **Counting the 300 trades: kept as approved.** A1 counts walk-forward test and holdout trades together; the bootstrap (A3) uses walk-forward trades only.
+3. **Short-side time exit at 14:50: confirmed.** Shorts exit 10 minutes before longs because an uncovered MIS short goes to the exchange auction.
+
+This version is frozen as v1.0. Any later change creates a new spec version (see the top of this document).
 
 ## Notes on earlier documents
 
