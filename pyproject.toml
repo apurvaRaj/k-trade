@@ -6,11 +6,13 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.14",
+    "httpx>=0.29.0",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0.36",
+    "websockets>=17.4",
 ]
 
 [project.scripts]
@@ -103,3 +105,9 @@ name = "Only the engine wires things together"
 type = "forbidden"
 source_modules = ["algot.persistence", "algot.broker", "algot.observability", "algot.settings"]
 forbidden_modules = ["algot.engine"]
+
+[[tool.importlinter.contracts]]
+name = "Market data never reaches orders, strategies or the engine"
+type = "forbidden"
+source_modules = ["algot.marketdata"]
+forbidden_modules = ["algot.engine", "algot.oms", "algot.strategy", "algot.risk"]

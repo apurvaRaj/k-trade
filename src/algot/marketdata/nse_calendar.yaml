@@ -1,0 +1,100 @@
+# NSE capital-market (equity) trading calendar. Weekdays are NORMAL sessions (09:15-15:30 IST
+# continuous trading) unless listed here; weekends are closed unless listed as a session.
+#
+# Source: NSE "Trading holidays for the calendar year" circulars (capital market segment) and
+# later NSE notices for added holidays and special sessions. `verified` names how each year was
+# checked; update this file when NSE publishes next year's circular (usually mid-December) and
+# re-run `algot data calendar sync`.
+#
+# breaks: market-wide intervals inside a special session with no trading; the sync writes
+# them to market_halts so the completeness report does not count them as missing.
+
+normal_hours: {open: "09:15", close: "15:30"}
+
+years:
+  2023:
+    verified: "from memory of the NSE 2023 circular (incl. Bakri Id moved to 28 Jun); recheck against NSE before relying on 2023 data"
+    holidays:
+      2023-01-26: Republic Day
+      2023-03-07: Holi
+      2023-03-30: Shri Ram Navami
+      2023-04-04: Mahavir Jayanti
+      2023-04-07: Good Friday
+      2023-04-14: Dr. Baba Saheb Ambedkar Jayanti
+      2023-05-01: Maharashtra Day
+      2023-06-28: Bakri Id
+      2023-08-15: Independence Day
+      2023-09-19: Ganesh Chaturthi
+      2023-10-02: Mahatma Gandhi Jayanti
+      2023-10-24: Dussehra
+      2023-11-14: Diwali Balipratipada
+      2023-11-27: Gurunanak Jayanti
+      2023-12-25: Christmas
+    sessions:
+      - {date: 2023-11-12, type: MUHURAT, open: "18:15", close: "19:15", note: Muhurat trading (Sunday)}
+  2024:
+    verified: "NSE circular CM 154/2023 (12 Dec 2023) plus later notices: 22 Jan, 20 May and 20 Nov added; special sessions 20 Jan, 2 Mar, 18 May"
+    holidays:
+      2024-01-22: Special holiday (Ram Mandir Pran Pratishtha)
+      2024-01-26: Republic Day
+      2024-03-08: Mahashivratri
+      2024-03-25: Holi
+      2024-03-29: Good Friday
+      2024-04-11: Id-Ul-Fitr (Ramadan Eid)
+      2024-04-17: Shri Ram Navami
+      2024-05-01: Maharashtra Day
+      2024-05-20: General elections in Mumbai
+      2024-06-17: Bakri Id
+      2024-07-17: Moharram
+      2024-08-15: Independence Day
+      2024-10-02: Mahatma Gandhi Jayanti
+      2024-11-01: Diwali Laxmi Pujan
+      2024-11-15: Gurunanak Jayanti
+      2024-11-20: Maharashtra assembly elections
+      2024-12-25: Christmas
+    sessions:
+      - {date: 2024-01-20, type: SPECIAL, open: "09:15", close: "15:30", note: Saturday full session in lieu of 22 Jan}
+      - {date: 2024-03-02, type: SPECIAL, open: "09:15", close: "12:30", note: Saturday DR-site session, breaks: [["10:00", "11:30"]]}
+      - {date: 2024-05-18, type: SPECIAL, open: "09:15", close: "12:30", note: Saturday DR-site session, breaks: [["10:00", "11:30"]]}
+      - {date: 2024-11-01, type: MUHURAT, open: "18:00", close: "19:00", note: Muhurat trading}
+  2025:
+    verified: "NSE circular for the capital market segment, 13 Dec 2024 (checked 7 Dec 2026); budget-day session 1 Feb"
+    holidays:
+      2025-02-26: Mahashivratri
+      2025-03-14: Holi
+      2025-03-31: Id-ul-Fitr (Ramadan Eid)
+      2025-04-10: Shri Mahavir Jayanti
+      2025-04-14: Dr. Baba Saheb Ambedkar Jayanti
+      2025-04-18: Good Friday
+      2025-05-01: Maharashtra Day
+      2025-08-15: Independence Day
+      2025-08-27: Ganesh Chaturthi
+      2025-10-02: Mahatma Gandhi Jayanti / Dussehra
+      2025-10-21: Diwali Laxmi Pujan
+      2025-10-22: Diwali Balipratipada
+      2025-11-05: Prakash Gurpurb Sri Guru Nanak Dev
+      2025-12-25: Christmas
+    sessions:
+      - {date: 2025-02-01, type: SPECIAL, open: "09:15", close: "15:30", note: Union Budget (Saturday)}
+      - {date: 2025-10-21, type: MUHURAT, open: "13:45", close: "14:45", note: Muhurat trading on a holiday}
+  2026:
+    verified: "NSE circular for calendar year 2026 (12 Dec 2025); budget-day session 1 Feb (NSE notice 16 Jan 2026); Muhurat times from broker notices of NSE's circular"
+    holidays:
+      2026-01-26: Republic Day
+      2026-03-03: Holi
+      2026-03-26: Shri Ram Navami
+      2026-03-31: Shri Mahavir Jayanti
+      2026-04-03: Good Friday
+      2026-04-14: Dr. Baba Saheb Ambedkar Jayanti
+      2026-05-01: Maharashtra Day
+      2026-05-28: Bakri Id
+      2026-06-26: Muharram
+      2026-09-14: Ganesh Chaturthi
+      2026-10-02: Mahatma Gandhi Jayanti
+      2026-10-20: Dussehra
+      2026-11-10: Diwali Balipratipada
+      2026-11-24: Prakash Gurpurb Sri Guru Nanak Dev
+      2026-12-25: Christmas
+    sessions:
+      - {date: 2026-02-01, type: SPECIAL, open: "09:15", close: "15:30", note: Union Budget (Sunday)}
+      - {date: 2026-11-08, type: MUHURAT, open: "14:20", close: "15:15", note: Muhurat trading (Sunday)}

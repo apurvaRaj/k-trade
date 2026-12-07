@@ -40,6 +40,14 @@ engine:
   event_queue_max: 10000
   shutdown_timeout_seconds: 10
 
+market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/P1-07
+  bar_close_delay_seconds: 2
+  reset_alert_count: 3        # cumulative-volume resets per instrument-day before an alert event
+  jump_exclude_pct: 10        # historical bar moving more than this from the previous close is EXCLUDED
+  volume_tolerance_pct: 5     # live vs broker candle volume, per bar
+  hist_start: "2023-01-01"
+  data_dir: var/data
+
 logging:
   level: INFO
   json_format: true

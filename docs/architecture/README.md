@@ -19,7 +19,8 @@ not rewrites. Progress is in [checklist.md](checklist.md); requirement coverage 
 | Clock | `src/algot/clock/` | `Clock` protocol, `WallClock`, `SimClock` (NFR-10). |
 | Schema | `src/algot/persistence/models.py`, `migrations/versions/0001_initial_schema.py` | All 23 tables of section 4 and addendum section 4. |
 | Single engine | `src/algot/engine/lock.py`, `src/algot/engine/app.py` | Advisory lock, watchdog, `before_order_call()` gate, exit codes. |
-| CLI | `src/algot/cli.py` | `algot config validate`, `algot engine`. |
+| CLI | `src/algot/cli.py` | `algot config validate`, `algot engine`, `algot data ...` (M2). |
+| Market data (M2) | `src/algot/marketdata/`, `src/algot/broker/{marketdata,kite,fixtures}.py`, `migrations/versions/0002_market_data.py` | Calendar, instruments, F&O membership, corporate actions, historical ingestion with provenance, tick-to-bar builder, live recorder, end-of-day repair, completeness report. Details: [../marketdata.md](../marketdata.md). |
 | CI | `.github/workflows/ci.yml` | ruff (incl. bandit rules), mypy --strict, import-linter, traceability, pip-audit, tests on PostgreSQL 16 with 90% coverage gate, gitleaks, image build. |
 
 ## Schema notes
@@ -36,7 +37,7 @@ code cannot break them:
 | Audit | `order_events`, `events`: UPDATE, DELETE and TRUNCATE refused (trigger); DELETE allowed only with `SET LOCAL algot.allow_prune = 'on'` for the retention job |
 | Config versions | UPDATE refused; DELETE blocked by foreign keys once used |
 | Holdout | Partial unique index: one `holdout_used` run per strategy family |
-| Membership | No overlapping periods per instrument (and index), `btree_gist` exclusion constraints |
+| Membership | No overlapping periods per instrument (and index), and per symbol for F&O membership, `btree_gist` exclusion constraints |
 | Candles | Monthly range partitions via `algot_create_candle_partition(date)`; no default partition, so a missing partition fails loudly; volume and unattributed volume never negative |
 | Optimistic locking | `version` column on `orders` and `positions` (SQLAlchemy version counter) |
 | Roles | `algot_engine` (read/write, but no UPDATE/DELETE on audit tables or `config_versions`), `algot_api` (read, insert into `commands` only), `algot_backup` (read only). NOLOGIN group roles; deploy creates login users and grants membership. The migration user needs CREATEROLE. |
