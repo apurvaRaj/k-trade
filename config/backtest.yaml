@@ -1,3 +1,10 @@
 # Backtest overrides. Research parameters live in the M0 spec, not here.
 logging:
   json_format: false
+
+# M3 research runs (spec 8.1). Fix data_start and d_end when the real-data run starts and
+# record them; the six months to d_end are the holdout. vps_monthly_inr feeds gate A10.
+research:
+  data_start: null
+  d_end: null
+  vps_monthly_inr: null

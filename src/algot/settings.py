@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from datetime import time
+from datetime import date, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -165,6 +165,23 @@ class MarketDataConfig(_Section):
     data_dir: str = "var/data"  # tick recordings, bhavcopies, reports (relative to repo root)
 
 
+class ResearchConfig(_Section):
+    """M3 research runs. Strategy rules and pass marks live in the M0 spec and in code."""
+
+    data_start: date | None = None  # first reliable date of the research data
+    d_end: date | None = None  # data cutoff, fixed and recorded when M3 starts (spec 8.1)
+    bootstrap_seed: int = 20261207
+    bootstrap_resamples: int = Field(default=10_000, ge=1_000)
+    vps_monthly_inr: Decimal | None = None  # actual VPS bill for gate A10
+    output_dir: str = "var/research"  # trade lists and reports (relative to repo root)
+
+    @model_validator(mode="after")
+    def _dates(self) -> Self:
+        if self.data_start and self.d_end and self.data_start >= self.d_end:
+            raise ValueError("research.data_start must be before research.d_end")
+        return self
+
+
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     json_format: bool = True
@@ -181,6 +198,7 @@ class AppConfig(_Section):
     exit_pricing: ExitPricingConfig
     engine: EngineConfig
     market_data: MarketDataConfig = MarketDataConfig()
+    research: ResearchConfig = ResearchConfig()
     logging: LoggingConfig = LoggingConfig()
 
     @model_validator(mode="after")

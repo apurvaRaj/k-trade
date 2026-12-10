@@ -1,0 +1,103 @@
+"""``algot backtest`` without a database (synthetic data, --no-record)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from algot.backtest import cli as bt_cli
+from algot.backtest import walkforward
+from algot.backtest.families import ORB
+from algot.cli import main
+from algot.engine.app import ExitCode
+
+
+def _args(*extra: str) -> list[str]:
+    return ["backtest", *extra, "--env", "backtest", "--family", "orb", "--synthetic"]
+
+
+def test_run_synthetic(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(
+        [
+            *_args("run"),
+            "--synthetic-days",
+            "40",
+            "--synthetic-instruments",
+            "4",
+            "--no-record",
+            "--out",
+            str(tmp_path),
+            "--params",
+            "k=1.5",
+            "--side",
+            "long",
+        ]
+    )
+    assert code == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    run_dir = Path(out["out"])
+    assert (run_dir / "trades.csv").read_text().startswith("family,side")
+    assert "summary" in json.loads((run_dir / "summary.json").read_text())
+
+
+def test_research_synthetic(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = bt_cli.run_research
+    monkeypatch.setattr(walkforward, "TRAIN_MONTHS", 2)
+    monkeypatch.setattr(walkforward, "HOLDOUT_MONTHS", 1)
+
+    def small(*a: Any, **kw: Any) -> Any:
+        return real(*a, **kw, combos=[ORB.defaults, replace(ORB.defaults, k=1.5)])
+
+    monkeypatch.setattr(bt_cli, "run_research", small)
+    code = main(
+        [
+            *_args("research"),
+            "--synthetic-days",
+            "120",
+            "--synthetic-instruments",
+            "3",
+            "--no-record",
+            "--out",
+            str(tmp_path),
+        ]
+    )
+    assert code == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    report = json.loads((Path(out["out"]) / "report.json").read_text())
+    assert report["meta"]["synthetic"] is True
+    assert report["meta"]["family"] == "orb"
+    assert (Path(out["out"]) / "report.md").read_text().startswith("# M3 research report")
+
+
+def test_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    no_record = ["backtest", "run", "--env", "backtest", "--family", "orb", "--no-record"]
+    assert main(no_record) == ExitCode.CONFIG_ERROR
+    assert "--no-record" in capsys.readouterr().err
+    research = ["backtest", "research", "--env", "backtest", "--family", "orb"]
+    assert main(research) == ExitCode.CONFIG_ERROR
+    assert "d_end" in capsys.readouterr().err
+    rep = tmp_path / "r.json"
+    rep.write_text("{}")
+    hold = [*_args("holdout"), "--report", str(rep)]
+    assert main(hold) == ExitCode.CONFIG_ERROR
+    assert "--confirm-holdout" in capsys.readouterr().err
+    assert main([*hold, "--confirm-holdout", "--no-record"]) == ExitCode.CONFIG_ERROR
+    assert "always recorded" in capsys.readouterr().err
+
+
+def test_research_config_dates() -> None:
+    from datetime import date
+
+    from pydantic import ValidationError
+
+    from algot.settings import ResearchConfig
+
+    assert ResearchConfig(data_start=date(2023, 1, 2), d_end=date(2026, 11, 30)).d_end
+    with pytest.raises(ValidationError, match="before"):
+        ResearchConfig(data_start=date(2026, 1, 2), d_end=date(2025, 1, 1))

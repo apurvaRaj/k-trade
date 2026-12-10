@@ -8,7 +8,7 @@ the addendum.
 | M0 Research spec and freeze | In progress (separate thread) | No backtest code before sign-off |
 | M1 Foundation | In review | See below |
 | M2 Market data | Not started | |
-| M3 Research and backtest | Blocked on M0 | |
+| M3 Research and backtest | Engine in review; real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
 | M4 Trading engine (paper) | Not started | |
 | M5 Production readiness | Not started | Includes Zerodha written confirmations |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |

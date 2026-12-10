@@ -21,3 +21,4 @@ Accepted with the v2.1 proposal and v2.1.1 addendum, approved by Raj on 7 Dec 20
 | [0015](0015-advisory-lock-single-engine.md) | Single engine via PostgreSQL advisory lock; the PENDING_SUBMIT order row is the risk reservation |
 | [0016](0016-kite-adjusted-history.md) | Kite history stored as delivered (adjusted as of download); adjust only for later corporate actions (M2) |
 | [0017](0017-fo-membership-by-symbol.md) | Point-in-time F&O membership keyed by NSE symbol; delisted members kept with no token (M2) |
+| [0018](0018-research-results-as-files.md) | Research results as files referenced from `runs`; floats in the decision path, tick-exact order prices (M3) |
