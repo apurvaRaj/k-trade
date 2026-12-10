@@ -25,4 +25,4 @@ def test_alembic_config_escapes_percent_in_password() -> None:
 
 
 def test_head_revision_is_market_data_schema() -> None:
-    assert head_revision() == "0002"
+    assert head_revision() == "0003"

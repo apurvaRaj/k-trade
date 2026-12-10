@@ -11,6 +11,12 @@ answer is logged and kept, never silently deleted. Bars that cannot be stored (i
 OHLC, non-positive prices, outside the session) are logged as ``candle_rejected`` and count
 as "excluded by validation" in the completeness report; storable but suspicious bars are
 stored flagged EXCLUDED.
+
+Download dates (ADR-0016): Kite adjusts history for splits and bonuses as of the download
+day, so ``hist_downloads`` records, per instrument, the covered range and the oldest and
+latest download day. When a split or bonus goes ex after the oldest download day, the
+instrument's whole range is re-pulled (``stale_histories``, ``repull_stale``), so series
+pulled at different times share one adjustment basis.
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ from algot.clock import IST
 from algot.marketdata.bars import BarFlag, flag_names
 from algot.marketdata.calendar import SessionDay
 from algot.persistence.events import record_event
-from algot.persistence.models import Candle1m, table_of
+from algot.persistence.models import Candle1m, CorporateAction, HistDownload, table_of
 
 SOURCE = "kite_hist"
 CHUNK_DAYS = 55  # under Kite's 60-day limit for minute candles
@@ -280,14 +286,136 @@ def backfill(
     *,
     jump_pct: Decimal = Decimal(10),
 ) -> list[IngestResult]:
-    """Download and store [start, end] for each token; one transaction per request."""
+    """Download and store [start, end] for each token; one transaction per request.
+
+    The download day is recorded per token only after all of its requests succeeded.
+    """
     results = []
     for token in tokens:
+        pulled_on = now().astimezone(IST).date()
         for a, b in chunks(start, end):
             resp = source.fetch_minute_candles(token, a, b)
             with engine.begin() as conn:
                 results.append(ingest_response(conn, resp, sessions, now(), jump_pct=jump_pct))
+        with engine.begin() as conn:
+            record_download(conn, token, start, end, pulled_on, now())
     return results
+
+
+# ---------------------------------------------------------------- download dates (ADR-0016)
+
+
+def record_download(
+    conn: Connection, token: int, start: date, end: date, pulled_on: date, now: datetime
+) -> None:
+    """Record that [start, end] of ``token`` was downloaded on ``pulled_on``.
+
+    A pull that covers the whole recorded range resets the oldest download day; a partial
+    pull leaves it, because bars outside the pull keep their older adjustment basis.
+    """
+    t = table_of(HistDownload)
+    old = conn.execute(select(t).where(t.c.instrument_token == token)).one_or_none()
+    if old is None:
+        conn.execute(
+            insert(t).values(
+                instrument_token=token,
+                covered_from=start,
+                covered_to=end,
+                oldest_pull_on=pulled_on,
+                last_pull_on=pulled_on,
+                updated_at=now,
+            )
+        )
+        return
+    full = start <= old.covered_from and end >= old.covered_to
+    conn.execute(
+        t.update()
+        .where(t.c.instrument_token == token)
+        .values(
+            covered_from=min(start, old.covered_from),
+            covered_to=max(end, old.covered_to),
+            oldest_pull_on=pulled_on if full else min(old.oldest_pull_on, pulled_on),
+            last_pull_on=max(old.last_pull_on, pulled_on),
+            updated_at=now,
+        )
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StaleHistory:
+    instrument_token: int
+    covered_from: date
+    covered_to: date
+    oldest_pull_on: date
+    ex_dates: list[date]
+
+
+def stale_histories(conn: Connection, today: date) -> list[StaleHistory]:
+    """Histories with a split or bonus that went ex after part of them was downloaded.
+
+    An action counts once its ex-date is before ``today`` (Kite has adjusted by then) and
+    on or after the oldest download day (a pull on the ex-date itself is not trusted to
+    include it), and only if some stored bar is before the ex-date.
+    """
+    h, a = table_of(HistDownload), table_of(CorporateAction)
+    rows = conn.execute(
+        select(
+            h.c.instrument_token, h.c.covered_from, h.c.covered_to, h.c.oldest_pull_on, a.c.ex_date
+        )
+        .join(a, a.c.instrument_token == h.c.instrument_token)
+        .where(
+            a.c.ex_date >= h.c.oldest_pull_on,
+            a.c.ex_date < today,
+            a.c.ex_date > h.c.covered_from,
+        )
+        .order_by(h.c.instrument_token, a.c.ex_date)
+    ).all()
+    out: dict[int, StaleHistory] = {}
+    for token, frm, to, oldest, ex in rows:
+        if token not in out:
+            out[token] = StaleHistory(token, frm, to, oldest, [])
+        if ex not in out[token].ex_dates:
+            out[token].ex_dates.append(ex)
+    return list(out.values())
+
+
+def repull_stale(
+    engine: Engine,
+    source: MarketDataSource,
+    sessions: Mapping[date, SessionDay],
+    now: Callable[[], datetime],
+    *,
+    jump_pct: Decimal = Decimal(10),
+) -> tuple[list[StaleHistory], list[IngestResult]]:
+    """Re-download the whole recorded range of every stale history."""
+    with engine.connect() as conn:
+        stale = stale_histories(conn, now().astimezone(IST).date())
+    results: list[IngestResult] = []
+    for s in stale:
+        with engine.begin() as conn:
+            record_event(
+                conn,
+                "hist_repull",
+                {
+                    "token": s.instrument_token,
+                    "from": s.covered_from.isoformat(),
+                    "to": s.covered_to.isoformat(),
+                    "oldest_pull_on": s.oldest_pull_on.isoformat(),
+                    "ex_dates": [d.isoformat() for d in s.ex_dates],
+                },
+                now(),
+            )
+        results += backfill(
+            engine,
+            source,
+            [s.instrument_token],
+            s.covered_from,
+            s.covered_to,
+            sessions,
+            now,
+            jump_pct=jump_pct,
+        )
+    return stale, results
 
 
 # ---------------------------------------------------------------- dataset hash
@@ -325,9 +453,13 @@ def candle_data_hash(
 
 __all__ = [
     "IngestResult",
+    "StaleHistory",
     "backfill",
     "candle_data_hash",
     "chunks",
     "ensure_partitions",
     "ingest_response",
+    "record_download",
+    "repull_stale",
+    "stale_histories",
 ]

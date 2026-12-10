@@ -13,9 +13,10 @@ P1-02, P1-03, P1-07, "Prices"), M0 research spec sections 2, 3 and 8.1, ADR-0016
 | `broker/fixtures.py` | The same interfaces from recorded files; tick-recording replay |
 | `marketdata/calendar.py` + `nse_calendar.yaml` | NSE sessions 2023 to 2026: holidays, special and Muhurat sessions, breaks |
 | `marketdata/instruments.py` | Instrument master (NSE EQ and indices) with renames and retirements logged |
-| `marketdata/fo_membership.py` | Point-in-time F&O membership from NSE F&O bhavcopies (legacy and UDiFF formats) |
+| `marketdata/symbol_changes.py` | NSE symbol-change list and point-in-time resolution to a company's latest symbol |
+| `marketdata/fo_membership.py` | Point-in-time F&O membership from NSE F&O bhavcopies (legacy and UDiFF formats), renames merged |
 | `marketdata/corporate_actions.py` | Splits and bonuses from NSE's corporate-actions CSV; the adjustment factor used on read |
-| `marketdata/historical.py` | Backfill with validation, provenance and correction log; dataset hash |
+| `marketdata/historical.py` | Backfill with validation, provenance and correction log; download dates and re-pulls; dataset hash |
 | `marketdata/bars.py` | Pure tick-to-1-minute bar builder |
 | `marketdata/live.py` | Live bar service and tick recorder |
 | `marketdata/repair.py` | End-of-day fetch and live-vs-broker comparison; pre-open volume verdict |
@@ -23,7 +24,8 @@ P1-02, P1-03, P1-07, "Prices"), M0 research spec sections 2, 3 and 8.1, ADR-0016
 | `marketdata/cli.py` | `algot data ...` commands |
 
 Schema changes are in migration `0002`: `candles_1m.ingest_event_id`, symbol-keyed
-`fo_membership`, and `market_halts`.
+`fo_membership`, and `market_halts`. Migration `0003` adds `hist_downloads` and
+`symbol_changes` (review answers, 10 Dec).
 
 ## Bar rules (FR-03)
 
@@ -56,8 +58,11 @@ Schema changes are in migration `0002`: `candles_1m.ingest_event_id`, symbol-key
 - Validation: impossible bars (high below low, non-positive price, not on a minute, outside the
   session or on a closed day, duplicate) are not stored and are logged as `candle_rejected`. A
   bar that moves more than 10% from the last good close is stored flagged `EXCLUDED`.
-- Kite history arrives split- and bonus-adjusted as of the download date (ADR-0016); research
-  reads apply only later actions. `candle_data_hash` gives the hash for `runs.data_hash`.
+- Kite history arrives split- and bonus-adjusted as of the download date (ADR-0016).
+  `hist_downloads` records each instrument's covered range and oldest and latest download
+  day. When a split or bonus goes ex after the oldest download day, `repull-adjusted`
+  re-downloads that instrument's whole range so all its bars share one basis; until then,
+  research reads apply only the later actions. `candle_data_hash` gives the hash for `runs.data_hash`.
 
 ## Completeness report (P1-03, P1-07)
 
@@ -66,7 +71,9 @@ complete, halt (including special-session breaks), excluded, no_trade (live evid
 missing (live saw trades, broker has no candle), unresolved (no evidence). The target is
 missing + unresolved under 0.1% of expected minutes, on point-in-time F&O members on days with
 membership evidence. Members with no history at all are reported in the survivorship table
-(full / partial / none) instead of the minute counts; a member with history but a missing
+(full / partial / none) instead of the minute counts. The report states the no-history count
+and its share of members, and flags it above `market_data.no_history_flag_pct` (5%); the flag
+is a warning and does not change PASS/FAIL; a member with history but a missing
 day counts that whole day as unresolved.
 
 ## End-of-day repair
@@ -86,17 +93,20 @@ recorded fixtures instead.
 ```
 algot data calendar-sync --env paper
 algot data instruments-sync --env paper
+algot data symbol-changes --env paper --download                  # or --csv symbolchange.csv
 algot data fo-membership --env paper --download-from 2023-01-01   # NSE archives -> var/data/bhavcopy_fo
 algot data corporate-actions --env paper --csv CF-CA-equities.csv  # NSE corporate actions export
 algot data halts --env paper --csv halts.csv                       # symbol,kind,start,end,source,note
 algot data backfill --env paper --from 2023-01-02 --to 2026-12-04  # default: all F&O members
+algot data repull-adjusted --env paper                             # after corporate-actions reports stale histories
 algot data record --env paper --symbols RELIANCE,INFY,...          # in market hours, until the close
 algot data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
 algot data completeness --env paper --from 2023-01-02 --to 2026-12-04
 ```
 
-Order for a fresh database: calendar-sync, instruments-sync, fo-membership,
-corporate-actions, backfill, completeness.
+Order for a fresh database: calendar-sync, instruments-sync, symbol-changes, fo-membership,
+corporate-actions, backfill, completeness. After each new corporate-actions load, run
+repull-adjusted if it reports stale histories.
 
 ## First real-data run (once Kite credentials exist)
 
@@ -108,6 +118,8 @@ corporate-actions, backfill, completeness.
 3. Copy one recorded session into `tests/fixtures/kite/` to replace the synthetic tick
    frames with a real recording.
 4. Spot-check Kite's adjustment for one split and one bonus against NSE records (ADR-0016).
+   Check that `symbol-changes --download` parses NSE's live file and that a known rename
+   (ZOMATO to ETERNAL, April 2025) comes out as one member (ADR-0017).
 5. Run the full backfill (at least 2 years) and the completeness report on the acceptance
    universe; Raj decides on vendor data from the survivorship table.
 
