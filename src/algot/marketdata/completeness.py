@@ -19,7 +19,9 @@ Survivorship (architecture R-03) is reported separately: members with full, part
 history in the window. Instrument-days of members with no history at all (delisted names
 Kite does not serve) are counted there, not in the minute categories, so they cannot hide
 gaps in the names that do have data. Members with some history but a missing day count that
-whole day as unresolved minutes.
+whole day as unresolved minutes. The report shows the no-history count and its share of all
+members, and flags it when the share is above ``no_history_flag_pct`` (default 5%); the flag
+warns, it does not change the minute verdict.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from algot.persistence.models import Candle1m, Event, FoMembership, MarketHalt, 
 
 CATEGORIES = ("complete", "halt", "excluded", "no_trade", "missing", "unresolved")
 TARGET_PCT = Decimal("0.1")
+NO_HISTORY_FLAG_PCT = Decimal("5")
 
 
 def classify_minute(
@@ -85,6 +88,7 @@ class CompletenessReport:
     days: list[DayCounts]
     history: dict[str, list[str]]  # full / partial / none -> symbols
     no_evidence_days: list[date]
+    no_history_flag_pct: Decimal = NO_HISTORY_FLAG_PCT
 
     def totals(self) -> dict[str, int]:
         total: Counter[str] = Counter()
@@ -104,6 +108,23 @@ class CompletenessReport:
     def passes(self) -> bool:
         return bool(self.days) and self.gap_pct() < TARGET_PCT
 
+    @property
+    def members(self) -> int:
+        return sum(len(v) for v in self.history.values())
+
+    @property
+    def no_history(self) -> int:
+        return len(self.history.get("none", []))
+
+    def no_history_pct(self) -> Decimal:
+        if not self.members:
+            return Decimal(0)
+        return (Decimal(self.no_history) * 100 / self.members).quantize(Decimal("0.01"))
+
+    @property
+    def no_history_flagged(self) -> bool:
+        return self.no_history_pct() > self.no_history_flag_pct
+
     def summary(self) -> dict[str, Any]:
         return {
             "from": self.start.isoformat(),
@@ -115,6 +136,10 @@ class CompletenessReport:
             "target_pct": str(TARGET_PCT),
             "passes": self.passes,
             "history": {k: len(v) for k, v in self.history.items()},
+            "no_history_members": self.no_history,
+            "no_history_pct": str(self.no_history_pct()),
+            "no_history_flag_pct": str(self.no_history_flag_pct),
+            "no_history_flagged": self.no_history_flagged,
             "days_without_membership_evidence": len(self.no_evidence_days),
         }
 
@@ -146,6 +171,10 @@ class CompletenessReport:
             "",
             f"Missing + unresolved: **{s['missing_plus_unresolved_pct']}%** "
             f"(target under {TARGET_PCT}%): **{'PASS' if self.passes else 'FAIL'}**.",
+            "",
+            f"Members with no history (not in the minute counts): **{self.no_history}** of "
+            f"{self.members} ({self.no_history_pct()}%, flag above {self.no_history_flag_pct}%)"
+            + (": **FLAGGED**." if self.no_history_flagged else "."),
             "",
             "## Survivorship (history of point-in-time members in the window)",
             "",
@@ -193,6 +222,7 @@ def build_report(
     end: date,
     *,
     tokens: Iterable[int] | None = None,
+    no_history_flag_pct: Decimal = NO_HISTORY_FLAG_PCT,
 ) -> CompletenessReport:
     """Completeness for explicit tokens, or for point-in-time F&O members when tokens is None."""
     trading_days = sorted(
@@ -209,7 +239,13 @@ def build_report(
         scope = "explicit instruments"
 
     report = CompletenessReport(
-        start, end, scope, [], {"full": [], "partial": [], "none": []}, no_evidence
+        start,
+        end,
+        scope,
+        [],
+        {"full": [], "partial": [], "none": []},
+        no_evidence,
+        no_history_flag_pct,
     )
     for (symbol, token), days in sorted(members.items(), key=lambda kv: kv[0][0]):
         if token is None or not days:

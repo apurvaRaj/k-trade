@@ -9,8 +9,10 @@ stock future on it. Two file formats exist:
 
 Periods are built only from days with a file. A trading day with no file splits the period,
 so membership on that day cannot be established and the instrument-day is excluded later,
-never assumed (addendum P0-08). Symbols with no Kite instrument (typically delisted) are kept
-with a NULL token for the survivorship report (ADR-0017).
+never assumed (addendum P0-08). Each day's symbols are first resolved to the company's latest
+symbol through NSE's symbol-change list, so a rename does not split one company into two
+members. Symbols with no Kite instrument (typically delisted) are kept with a NULL token for
+the survivorship report (ADR-0017).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import httpx
 from sqlalchemy import Connection, delete
 from sqlalchemy.dialects.postgresql import insert
 
+from algot.marketdata.symbol_changes import SymbolResolver
 from algot.persistence.models import FoMembership
 
 SOURCE = "nse_fo_bhavcopy"
@@ -104,6 +107,25 @@ def build_periods(daily: Mapping[date, set[str]], trading_days: Sequence[date]) 
     return sorted(out, key=lambda p: (p.symbol, p.from_date))
 
 
+def resolve_daily(
+    daily: Mapping[date, set[str]], resolver: SymbolResolver | None
+) -> tuple[dict[date, set[str]], dict[str, str]]:
+    """Each day's symbols as the company's latest symbol, and the renames that were applied."""
+    if resolver is None:
+        return {d: set(s) for d, s in daily.items()}, {}
+    out: dict[date, set[str]] = {}
+    renamed: dict[str, str] = {}
+    for d, symbols in daily.items():
+        resolved = set()
+        for sym in symbols:
+            cur = resolver.current(sym, d)
+            if cur != sym:
+                renamed[sym] = cur
+            resolved.add(cur)
+        out[d] = resolved
+    return out, renamed
+
+
 @dataclass(frozen=True, slots=True)
 class MembershipResult:
     periods: int
@@ -111,6 +133,7 @@ class MembershipResult:
     unmapped_symbols: list[str]
     days_with_evidence: int
     days_without_evidence: list[date]
+    renamed: dict[str, str]  # symbol seen in a bhavcopy -> the company's latest symbol
 
 
 def store_membership(
@@ -118,9 +141,11 @@ def store_membership(
     daily: Mapping[date, set[str]],
     trading_days: Sequence[date],
     symbol_to_token: Mapping[str, int],
+    resolver: SymbolResolver | None = None,
 ) -> MembershipResult:
     """Replace this source's membership rows with periods rebuilt from all the evidence."""
-    periods = build_periods(daily, trading_days)
+    resolved, renamed = resolve_daily(daily, resolver)
+    periods = build_periods(resolved, trading_days)
     conn.execute(delete(FoMembership).where(FoMembership.source == SOURCE))
     if periods:
         conn.execute(
@@ -143,6 +168,7 @@ def store_membership(
         unmapped_symbols=sorted(s for s in symbols if s not in symbol_to_token),
         days_with_evidence=sum(1 for d in trading_days if d in daily),
         days_without_evidence=[d for d in trading_days if d not in daily],
+        renamed=dict(sorted(renamed.items())),
     )
 
 

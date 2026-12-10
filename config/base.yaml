@@ -45,6 +45,7 @@ market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/
   reset_alert_count: 3        # cumulative-volume resets per instrument-day before an alert event
   jump_exclude_pct: 10        # historical bar moving more than this from the previous close is EXCLUDED
   volume_tolerance_pct: 5     # live vs broker candle volume, per bar
+  no_history_flag_pct: 5      # completeness: flag when F&O members with no history exceed this share
   hist_start: "2023-01-01"
   data_dir: var/data
 

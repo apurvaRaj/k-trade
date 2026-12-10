@@ -19,5 +19,5 @@ Accepted with the v2.1 proposal and v2.1.1 addendum, approved by Raj on 7 Dec 20
 | [0013](0013-order-state-four-fields.md) | Order state as four fields |
 | [0014](0014-exit-by-modifying-stop.md) | One exit-side order per position; exits by modifying the protective stop |
 | [0015](0015-advisory-lock-single-engine.md) | Single engine via PostgreSQL advisory lock; the PENDING_SUBMIT order row is the risk reservation |
-| [0016](0016-kite-adjusted-history.md) | Kite history stored as delivered (adjusted as of download); adjust only for later corporate actions (M2) |
-| [0017](0017-fo-membership-by-symbol.md) | Point-in-time F&O membership keyed by NSE symbol; delisted members kept with no token (M2) |
+| [0016](0016-kite-adjusted-history.md) | Kite history stored as delivered; download date recorded per instrument; whole history re-pulled after a later split or bonus (M2) |
+| [0017](0017-fo-membership-by-company-symbol.md) | Point-in-time F&O membership keyed by the company's latest NSE symbol (NSE symbol-change list); delisted members kept with no token (M2) |
