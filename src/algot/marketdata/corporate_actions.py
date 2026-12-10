@@ -24,6 +24,7 @@ from sqlalchemy import Connection
 from sqlalchemy.dialects.postgresql import insert
 
 from algot.clock import IST
+from algot.marketdata.symbol_changes import SymbolResolver
 from algot.persistence.models import CorporateAction
 
 _BONUS = re.compile(r"\bbonus\b[^0-9]*(\d+)\s*:\s*(\d+)", re.I)
@@ -75,12 +76,21 @@ def parse_nse_corporate_actions_csv(text: str) -> list[Action]:
 
 
 def store_actions(
-    conn: Connection, actions: Iterable[Action], symbol_to_token: Mapping[str, int], source: str
+    conn: Connection,
+    actions: Iterable[Action],
+    symbol_to_token: Mapping[str, int],
+    source: str,
+    resolver: SymbolResolver | None = None,
 ) -> list[str]:
-    """Upsert actions. Returns symbols with no Kite instrument (not stored)."""
+    """Upsert actions. Returns symbols with no Kite instrument (not stored).
+
+    An action filed under a symbol the company has since changed is resolved to the latest
+    symbol before it is mapped to a Kite instrument.
+    """
     unmapped: set[str] = set()
     for a in actions:
-        token = symbol_to_token.get(a.symbol)
+        symbol = resolver.current(a.symbol, a.ex_date) if resolver else a.symbol
+        token = symbol_to_token.get(symbol)
         if token is None:
             unmapped.add(a.symbol)
             continue

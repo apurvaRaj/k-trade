@@ -17,10 +17,18 @@ from algot.broker.marketdata import Candle, CandleResponse, InstrumentRecord
 from algot.cli import main
 from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
+from algot.marketdata import symbol_changes as sc
 from algot.marketdata.bars import Bar, BarFlag
 from algot.marketdata.calendar import NseCalendar, load_session_days, sync_calendar
 from algot.marketdata.completeness import build_report
-from algot.marketdata.historical import backfill, candle_data_hash, ingest_response
+from algot.marketdata.historical import (
+    backfill,
+    candle_data_hash,
+    ingest_response,
+    record_download,
+    repull_stale,
+    stale_histories,
+)
 from algot.marketdata.instruments import symbol_map, sync_instruments
 from algot.marketdata.live import persist_live_bars
 from algot.marketdata.repair import eod_repair
@@ -41,6 +49,8 @@ def _wipe(conn: Connection) -> None:
     conn.execute(text("SET LOCAL algot.allow_prune = 'on'"))
     for table in (
         "candles_1m",
+        "hist_downloads",
+        "symbol_changes",
         "fo_membership",
         "index_membership",
         "corporate_actions",
@@ -144,6 +154,29 @@ def test_fo_membership_keeps_delisted_symbols_without_a_token(db: Engine) -> Non
         assert len(_rows(conn, "SELECT 1 FROM fo_membership")) == 1
 
 
+@pytest.mark.req("FR-02")
+def test_fo_membership_merges_renamed_symbols_into_one_company(db: Engine) -> None:
+    with db.begin() as conn:
+        changes = sc.parse_symbol_change_csv(
+            "SM_NAME,SM_KEY_SYMBOL,SM_NEW_SYMBOL,SM_APPLICABLE_FROM\n"
+            "Reliance Industries,RELOLD,RELIANCE,04-DEC-2026\n"
+        )
+        assert sc.store_symbol_changes(conn, changes, "test") == 1
+        assert sc.store_symbol_changes(conn, changes, "test2") == 1  # upsert, no duplicate
+        resolver = sc.load_resolver(conn)
+        res = fo.store_membership(
+            conn, {D3: {"RELOLD"}, D4: {"RELIANCE"}}, [D3, D4], symbol_map(conn), resolver
+        )
+        assert res.renamed == {"RELOLD": "RELIANCE"}
+        assert res.unmapped_symbols == []
+        rows = _rows(
+            conn, "SELECT tradingsymbol, instrument_token, from_date, to_date FROM fo_membership"
+        )
+        assert rows == [("RELIANCE", REL, D3, D4)]
+        acts = [ca.Action("RELOLD", D3, "SPLIT", Decimal(1), Decimal(5))]
+        assert ca.store_actions(conn, acts, symbol_map(conn), "test", resolver) == []
+
+
 def test_corporate_actions_upsert_and_report_unmapped(db: Engine) -> None:
     acts = [
         ca.Action("RELIANCE", date(2024, 10, 28), "BONUS", Decimal(1), Decimal(2)),
@@ -221,6 +254,45 @@ def test_backfill_from_fixtures_validates_and_records_provenance(
     with db.connect() as conn:
         assert candle_data_hash(conn, [REL], ist(D3, 9, 15), ist(D4, 15, 30)) == h1
         assert h1[1] == 748
+
+
+@pytest.mark.req("FR-04")
+def test_download_dates_are_recorded_per_instrument(db: Engine, sessions: dict[date, Any]) -> None:
+    src = FixtureMarketData(FIXTURES)
+    backfill(db, src, [REL], D3, D4, sessions, lambda: NOW)
+    q = "SELECT covered_from, covered_to, oldest_pull_on, last_pull_on FROM hist_downloads"
+    with db.begin() as conn:
+        assert _rows(conn, q) == [(D3, D4, date(2026, 12, 5), date(2026, 12, 5))]
+        # A partial pull later keeps the oldest basis; a full one resets it.
+        record_download(conn, REL, D4, D4, date(2026, 12, 9), NOW)
+        assert _rows(conn, q) == [(D3, D4, date(2026, 12, 5), date(2026, 12, 9))]
+        record_download(conn, REL, D3, D4, date(2026, 12, 10), NOW)
+        assert _rows(conn, q) == [(D3, D4, date(2026, 12, 10), date(2026, 12, 10))]
+
+
+@pytest.mark.req("FR-04", "A-DATA-PROVENANCE")
+def test_a_later_split_makes_history_stale_and_repull_resets_it(
+    db: Engine, sessions: dict[date, Any]
+) -> None:
+    src = FixtureMarketData(FIXTURES)
+    backfill(db, src, [REL], D3, D4, sessions, lambda: NOW)  # pulled 5 Dec
+    with db.begin() as conn:
+        acts = [
+            ca.Action("RELIANCE", D4, "SPLIT", Decimal(1), Decimal(2)),  # before the pull
+            ca.Action("RELIANCE", date(2026, 12, 8), "BONUS", Decimal(1), Decimal(2)),
+        ]
+        ca.store_actions(conn, acts, symbol_map(conn), "test")
+        assert stale_histories(conn, date(2026, 12, 8)) == []  # not ex before today yet
+        stale = stale_histories(conn, date(2026, 12, 9))
+        assert [(s.instrument_token, s.ex_dates) for s in stale] == [(REL, [date(2026, 12, 8)])]
+    later = datetime(2026, 12, 9, 6, 0, tzinfo=UTC)
+    done, results = repull_stale(db, src, sessions, lambda: later)
+    assert [s.instrument_token for s in done] == [REL]
+    assert results[0].unchanged == 748
+    with db.connect() as conn:
+        assert stale_histories(conn, date(2026, 12, 9)) == []
+        ev = _rows(conn, "SELECT payload FROM events WHERE type = 'hist_repull'")[0][0]
+        assert ev["ex_dates"] == ["2026-12-08"]
 
 
 def test_candles_outside_sessions_are_rejected(db: Engine, sessions: dict[date, Any]) -> None:
@@ -344,6 +416,17 @@ def test_completeness_report_counts_five_categories_and_survivorship(
     assert totals["unresolved"] == 0
     assert totals["complete"] == 750 - 10 - 2 - 1
     assert report.history == {"full": ["RELIANCE"], "partial": [], "none": ["GONECO", "INFY"]}
+    assert (report.no_history, report.members) == (2, 3)
+    assert report.no_history_pct() == Decimal("66.67")
+    assert report.no_history_flagged
+    assert report.summary()["no_history_members"] == 2
+    assert "Members with no history (not in the minute counts): **2** of 3" in (
+        report.to_markdown()
+    )
+    with db.connect() as conn:
+        lenient = build_report(conn, sessions, D3, D4, no_history_flag_pct=Decimal(70))
+    assert not lenient.no_history_flagged
+    assert "FLAGGED" not in lenient.to_markdown()
     assert report.gap_pct() == Decimal("0.1333")
     assert not report.passes
     assert "FAIL" in report.to_markdown()
@@ -378,6 +461,9 @@ def test_cli_data_commands_with_fixtures(
             "TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt\n"
             f"{d},{d},FO,NSE,STF,2,,RELIANCE,,2026-12-29\n"
         )
+    sym = tmp_path / "symbolchange.csv"
+    sym.write_text("Old Reliance,RELOLD,RELIANCE,01-JAN-2020\n")
+    assert main(["data", "symbol-changes", *base, "--csv", str(sym)]) == 0
     assert main(["data", "fo-membership", *base, "--bhav-dir", str(bhav)]) == 0
     assert main(["data", "backfill", *base, "--from", "2026-12-03", "--to", "2026-12-04"]) == 0
     assert main(["data", "eod", *base, "--date", "2026-12-04", "--symbols", "RELIANCE"]) == 0
@@ -409,6 +495,7 @@ def test_cli_data_commands_with_fixtures(
         "RELIANCE,HALT,2026-12-04 10:00,2026-12-04 10:15,nse,test\n"
     )
     assert main(["data", "halts", *base, "--csv", str(halts)]) == 0
+    assert main(["data", "repull-adjusted", *base]) == 0
     assert (
         main(
             [
@@ -427,6 +514,9 @@ def test_cli_data_commands_with_fixtures(
     )
     printed = capsys.readouterr().out
     assert "fo_membership: 1 periods" in printed
+    assert "symbol changes: 1 loaded" in printed
+    assert "no history: 0 of 1 members (0.00%)" in printed
+    assert "repull: 0 histories re-downloaded" in printed
     assert "backfill: 1 instruments" in printed
 
 

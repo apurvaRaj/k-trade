@@ -161,6 +161,7 @@ class MarketDataConfig(_Section):
     reset_alert_count: int = Field(default=3, ge=1)
     jump_exclude_pct: Decimal = Field(default=Decimal("10"), gt=0)
     volume_tolerance_pct: Decimal = Field(default=Decimal("5"), ge=0)
+    no_history_flag_pct: Decimal = Field(default=Decimal("5"), ge=0, le=100)
     hist_start: str = "2023-01-01"  # earliest date the backfill asks Kite for
     data_dir: str = "var/data"  # tick recordings, bhavcopies, reports (relative to repo root)
 

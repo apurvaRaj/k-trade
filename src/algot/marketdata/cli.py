@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+import httpx
 from sqlalchemy import Engine, select
 
 from algot.broker.fixtures import FixtureMarketData, RecordedTickFeed
@@ -22,10 +23,11 @@ from algot.broker.marketdata import MarketDataSource, TickFeed
 from algot.clock import IST, WallClock
 from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
+from algot.marketdata import symbol_changes as sc
 from algot.marketdata.bars import BarBuilder
 from algot.marketdata.calendar import NseCalendar, load_session_days, sync_calendar
 from algot.marketdata.completeness import build_report, report_event_payload
-from algot.marketdata.historical import backfill
+from algot.marketdata.historical import backfill, repull_stale, stale_histories
 from algot.marketdata.instruments import symbol_map, sync_instruments
 from algot.marketdata.live import LiveBarService, TickRecorder, session_until
 from algot.marketdata.repair import eod_repair
@@ -59,8 +61,13 @@ def add_parser(
     p.add_argument("--bhav-dir", type=Path)
     p.add_argument("--download-from", type=date.fromisoformat)
     p.add_argument("--download-to", type=date.fromisoformat)
+    p = cmd("symbol-changes", "load NSE's symbol-change list (run before fo-membership)")
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--csv", type=Path)
+    src.add_argument("--download", action="store_true", help="fetch it from NSE archives")
     p = cmd("corporate-actions", "load splits and bonuses from an NSE corporate-actions CSV")
     p.add_argument("--csv", type=Path, required=True)
+    cmd("repull-adjusted", "re-download histories that a later split or bonus made stale")
     p = cmd("halts", "load halt and circuit-lock intervals from a CSV")
     p.add_argument("--csv", type=Path, required=True, help="symbol,kind,start,end,source,note")
     p = cmd("record", "record today's ticks and build live bars until the close")
@@ -134,6 +141,28 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         )
         return 0
 
+    if cmd == "symbol-changes":
+        if args.csv is not None:
+            text, source = args.csv.read_text(encoding="utf-8"), f"nse_csv:{args.csv.name}"
+        else:
+            resp = httpx.get(
+                sc.SYMBOL_CHANGE_URL,
+                headers={"User-Agent": "Mozilla/5.0", "Accept": "*/*"},
+                timeout=30,
+                follow_redirects=True,
+            )
+            resp.raise_for_status()
+            text, source = resp.text, "nse_symbolchange"
+            target = _data_dir(settings) / "reference" / f"symbolchange_{today:%Y%m%d}.csv"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+        changes = sc.parse_symbol_change_csv(text)
+        with engine.begin() as conn:
+            n = sc.store_symbol_changes(conn, changes, source)
+            record_event(conn, "symbol_changes_loaded", {"rows": n, "source": source}, now())
+        print(f"symbol changes: {n} loaded; run fo-membership again to apply them")
+        return 0
+
     if cmd == "fo-membership":
         bhav_dir = args.bhav_dir or _data_dir(settings) / "bhavcopy_fo"
         start = args.download_from
@@ -147,7 +176,8 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             return 1
         days = cal.trading_days(min(daily), max(daily))
         with engine.begin() as conn:
-            res = fo.store_membership(conn, daily, days, symbol_map(conn))
+            resolver = sc.load_resolver(conn)
+            res = fo.store_membership(conn, daily, days, symbol_map(conn), resolver)
             record_event(
                 conn,
                 "fo_membership_rebuilt",
@@ -155,6 +185,8 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
                     "periods": res.periods,
                     "symbols": res.symbols,
                     "unmapped": res.unmapped_symbols,
+                    "renamed": res.renamed,
+                    "symbol_changes_known": len(resolver),
                     "days_without_evidence": [d.isoformat() for d in res.days_without_evidence],
                 },
                 now(),
@@ -162,6 +194,7 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         print(
             f"fo_membership: {res.periods} periods, {res.symbols} symbols, "
             f"{len(res.unmapped_symbols)} without a Kite instrument, "
+            f"{len(res.renamed)} old symbols merged into their company's current symbol, "
             f"{len(res.days_without_evidence)} trading days without a bhavcopy"
         )
         return 0
@@ -169,10 +202,14 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     if cmd == "corporate-actions":
         actions = ca.parse_nse_corporate_actions_csv(args.csv.read_text(encoding="utf-8"))
         with engine.begin() as conn:
-            unmapped = ca.store_actions(conn, actions, symbol_map(conn), f"nse_csv:{args.csv.name}")
+            unmapped = ca.store_actions(
+                conn, actions, symbol_map(conn), f"nse_csv:{args.csv.name}", sc.load_resolver(conn)
+            )
+            stale = stale_histories(conn, today)
         print(
             f"corporate actions: {len(actions)} parsed, "
-            f"{len(unmapped)} symbols without an instrument"
+            f"{len(unmapped)} symbols without an instrument, "
+            f"{len(stale)} histories need a re-pull (algot data repull-adjusted)"
         )
         return 0
 
@@ -230,6 +267,17 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         print(f"backfill: {len(tokens)} instruments, {len(results)} requests, {json.dumps(tot)}")
         return 0
 
+    if cmd == "repull-adjusted":
+        stale, results = repull_stale(
+            engine, _source(settings, args.fixtures), sessions, now, jump_pct=md.jump_exclude_pct
+        )
+        corrected = sum(r.corrected for r in results)
+        print(
+            f"repull: {len(stale)} histories re-downloaded, {len(results)} requests, "
+            f"{corrected} bars corrected"
+        )
+        return 0
+
     if cmd == "record":
         day = sessions.get(today)
         if day is None or not day.is_trading:
@@ -280,7 +328,14 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     if cmd == "completeness":
         scope = _tokens(engine, args.symbols) if args.symbols else None
         with engine.begin() as conn:
-            comp = build_report(conn, sessions, args.start, args.end, tokens=scope)
+            comp = build_report(
+                conn,
+                sessions,
+                args.start,
+                args.end,
+                tokens=scope,
+                no_history_flag_pct=md.no_history_flag_pct,
+            )
             record_event(conn, "completeness_report", report_event_payload(comp), now())
         out = args.out or _data_dir(settings) / "reports"
         out.mkdir(parents=True, exist_ok=True)
@@ -289,7 +344,10 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         (out / f"{stem}.csv").write_text(comp.to_csv(), encoding="utf-8")
         print(
             f"completeness: missing+unresolved {comp.gap_pct()}% "
-            f"({'PASS' if comp.passes else 'FAIL'}); report in {out / stem}.md"
+            f"({'PASS' if comp.passes else 'FAIL'}); "
+            f"no history: {comp.no_history} of {comp.members} members "
+            f"({comp.no_history_pct()}%{', FLAGGED' if comp.no_history_flagged else ''}); "
+            f"report in {out / stem}.md"
         )
         return 0 if comp.passes else 1
 

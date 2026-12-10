@@ -219,12 +219,61 @@ def _membership_exclusion(table: str, *equal_columns: str) -> ExcludeConstraint:
     return ExcludeConstraint(*elements, using="gist", name=f"ex_{table}_no_overlap")
 
 
+class HistDownload(Base):
+    """When each instrument's Kite history was downloaded (ADR-0016).
+
+    Kite adjusts history for splits and bonuses as of the download day. ``oldest_pull_on`` is
+    the earliest download day among the bars still stored for the covered range; once a split
+    or bonus goes ex after it, the range is re-pulled so the whole series shares one basis.
+    """
+
+    __tablename__ = "hist_downloads"
+
+    instrument_token: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("instruments.instrument_token"), primary_key=True
+    )
+    covered_from: Mapped[date]
+    covered_to: Mapped[date]
+    oldest_pull_on: Mapped[date]
+    last_pull_on: Mapped[date]
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("covered_to >= covered_from", name="valid_range"),
+        CheckConstraint("last_pull_on >= oldest_pull_on", name="pull_order"),
+    )
+
+
+class SymbolChange(Base):
+    """NSE symbol changes (NSE's published symbol-change list), so renames stay one company.
+
+    Used to resolve every symbol seen in NSE files to the company's latest symbol before
+    F&O membership periods are built (ADR-0017).
+    """
+
+    __tablename__ = "symbol_changes"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    old_symbol: Mapped[str]
+    new_symbol: Mapped[str]
+    effective_date: Mapped[date]
+    company_name: Mapped[str | None]
+    source: Mapped[str]
+    created_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint("old_symbol", "effective_date"),
+        CheckConstraint("old_symbol <> new_symbol", name="changes_symbol"),
+    )
+
+
 class FoMembership(Base):
     """Point-in-time F&O eligibility (to_date NULL = still eligible).
 
-    Keyed by NSE symbol, because members that have since been delisted have no Kite
-    instrument; instrument_token is NULL for them, which is what the survivorship part of the
-    completeness report counts (ADR-0017).
+    Keyed by the company's latest NSE symbol (renames resolved through symbol_changes),
+    because members that have since been delisted have no Kite instrument; instrument_token
+    is NULL for them, which is what the survivorship part of the completeness report counts
+    (ADR-0017).
     """
 
     __tablename__ = "fo_membership"
