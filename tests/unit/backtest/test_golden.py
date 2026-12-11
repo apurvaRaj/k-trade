@@ -14,10 +14,19 @@ from algot.backtest.report import trades_hash
 from algot.backtest.research import run_holdout, run_research
 from algot.backtest.runner import RunSpec, run_many
 from algot.backtest.synthetic import SyntheticConfig, make_dataset
+from algot.backtest.universe import CompliancePolicy
 from algot.domain.types import Side
 
-DATA_HASH = "07fa37df04642db6e5596487c1ded254a448d2e0291845ed71f19e3a33b71ff2"
+# 11 Dec 2026 (ADR-0019): DATA_HASH changed because DayEvidence gained band_kind and
+# band_pct (the hash covers its repr). VWAP changed because missing compliance evidence now
+# excludes the instrument-day: the synthetic instrument with partial evidence lost its two
+# estimated trades. The exploratory policy reproduces the M3 hashes exactly (GOLDEN_ESTIMATE).
+DATA_HASH = "859c1e0dbba6a08325c4772e2eab375fe8acc3dbb7c7b075eb8f32bf84d0c8ba"
 GOLDEN = {
+    "orb": "ea961cc2530e44a2c02675b5c4bf52ebe6fdda81bbf08a3b751f30f9f035520e",
+    "vwap": "c1655390bdafa702946e9abb3249254c7ee21ca384557fedd0b80d507c73f26a",
+}
+GOLDEN_ESTIMATE = {
     "orb": "ea961cc2530e44a2c02675b5c4bf52ebe6fdda81bbf08a3b751f30f9f035520e",
     "vwap": "9f8cc6529bd1abdf6d21c4f0442ef835e9a9517732acc3033a8f7f65d80d1703",
 }
@@ -44,6 +53,10 @@ def test_golden_trade_lists() -> None:
         assert trades_hash(first[family].trades) == expected, family
     assert first["orb"].trades
     assert first["vwap"].trades
+    assert all(t.verified for r in first.values() for t in r.trades)
+    explore = run_many(ds, _factories(), replace(spec, compliance=CompliancePolicy.ESTIMATE))
+    for family, expected in GOLDEN_ESTIMATE.items():
+        assert trades_hash(explore[family].trades) == expected, family
 
 
 @pytest.mark.req("FR-18")

@@ -102,10 +102,15 @@ algot data repull-adjusted --env paper                             # after corpo
 algot data record --env paper --symbols RELIANCE,INFY,...          # in market hours, until the close
 algot data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
 algot data completeness --env paper --from 2023-01-02 --to 2026-12-04
+algot data compliance-ban --env paper --download-from 2023-01-02    # F&O ban lists (docs/compliance.md)
+algot data compliance-bands --env paper --download-from 2023-01-02  # price-band lists
+algot data compliance-surveillance --env paper --download           # today's ASM/GSM lists
+algot data compliance-coverage --env paper --from 2023-01-02 --to 2026-12-04
 ```
 
 Order for a fresh database: calendar-sync, instruments-sync, symbol-changes, fo-membership,
-corporate-actions, backfill, completeness. After each new corporate-actions load, run
+corporate-actions, backfill, completeness, then the compliance loaders (symbol-changes must
+come before them so renamed symbols resolve). After each new corporate-actions load, run
 repull-adjusted if it reports stale histories.
 
 ## First real-data run (once Kite credentials exist)
@@ -129,8 +134,8 @@ repull-adjusted if it reports stale histories.
   where pre-open volume could not be separated.
 - 2023 holidays in `nse_calendar.yaml` are from memory of the NSE circular and need checking
   before 2023 data is used; 2027 needs adding when NSE publishes it (mid-December 2026).
-- F&O ban list, ASM/GSM and price-band evidence (M0 spec section 3.1) are universe filters
-  and come with the M3 universe builder; `market_halts` already holds circuit-lock intervals.
+- F&O ban list, ASM/GSM and price-band evidence (M0 spec section 3.1): loaders built in M3
+  ([compliance.md](compliance.md)); ASM/GSM history still needs a source.
 - Nifty 500 `index_membership` is not loaded yet (benchmark universe, M3).
 - The fixtures are synthetic but follow Kite's documented formats; the contract tests run
   the Kite client against them, and `ALGOT_KITE_CONTRACT_LIVE=1` runs them against Kite.

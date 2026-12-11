@@ -88,13 +88,38 @@ def test_gate_pending_then_pass() -> None:
     assert v["A1"] is Verdict.PASS  # 320 walk-forward trades
     assert v["A2"] is v["A3"] is v["A4"] is v["A6"] is v["A7"] is v["A8"] is Verdict.PASS
     assert v["A5"] is v["A10"] is Verdict.PENDING
+    assert v["A0"] is Verdict.PENDING  # compliance coverage not checked
     assert v["A9"] is Verdict.REPORT
     assert res.status == "PENDING"
     assert not res.passed
     assert len(res.verified_oos) == 320  # the disabled short side is not counted
     hold = window_trades(7, n=20)
+    full: dict[str, list[date]] = {"FO_BAN": [], "SURVEILLANCE": [], "PRICE_BAND": []}
+    gappy = {**full, "SURVEILLANCE": [date(2026, 3, 2)]}
+    held = evaluate(
+        GateInputs(
+            wf,
+            GOOD[0],
+            {"x": 1.3},
+            holdout=hold,
+            vps_monthly=50.0,
+            resamples=2_000,
+            compliance_gaps=gappy,
+        )
+    )
+    assert held.status == "PENDING"  # everything else passes; one session lacks ASM/GSM
+    a0 = next(c for c in held.criteria if c.id == "A0")
+    assert "SURVEILLANCE missing 1 sessions (first 2026-03-02)" in a0.value
     done = evaluate(
-        GateInputs(wf, GOOD[0], {"x": 1.3}, holdout=hold, vps_monthly=50.0, resamples=2_000)
+        GateInputs(
+            wf,
+            GOOD[0],
+            {"x": 1.3},
+            holdout=hold,
+            vps_monthly=50.0,
+            resamples=2_000,
+            compliance_gaps=full,
+        )
     )
     assert done.status == "PASS"
     assert done.passed

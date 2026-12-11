@@ -25,7 +25,7 @@ broker.
 | `backtest/runner.py` | One session at a time: fills, marks, exits, then signals and risk; many parameter sets share one pass over the data | 7, 8.2 |
 | `backtest/walkforward.py` | Window plan, grid runs, neighbourhood-smoothed selection, side decision, holdout parameters | 8.3 to 8.5 |
 | `backtest/bootstrap.py` | Two-way pigeonhole bootstrap (gate), 5-day moving block (sensitivity) | 10 A3 |
-| `backtest/acceptance.py` | A1 to A10 with pass, fail, pending | 10 |
+| `backtest/acceptance.py` | A0 (compliance evidence, ADR-0019) and A1 to A10 with pass, fail, pending | 10 |
 | `backtest/report.py` | Trade CSV (canonical, hashed), report JSON and Markdown with every reported breakdown | 10 |
 | `backtest/research.py` | The pipeline: walk-forward, stress and reported scenarios, no-index-filter diagnostic, Nifty 500 benchmark, robustness, gate, report; the one-shot holdout | 8, 10 |
 | `backtest/db.py` | Dataset from PostgreSQL: `kite_hist` bars adjusted on read (ADR-0016), daily bars aggregated, evidence | 8.1 |
@@ -79,8 +79,9 @@ sizing, risk checks and new entry orders that act from the next bar.
 12. **Exit ladder inside one minute:** its widest step is reached in 20 s, so a converted
     stop fills at the next bar's open less half-spread and stop slippage, and a target,
     time or flatten exit at the open less half-spread and marketable slippage.
-13. **Band lock** is a bar with high = low at a band; no fills on it. Without band files the
-    band is the dynamic +-10% of the previous close (labelled estimated).
+13. **Band lock** is a bar with high = low at a band; no fills on it. A FIXED band comes from
+    the band list; "No Band" stocks and exploratory runs use the dynamic +-10% of the
+    previous close (ADR-0019).
 14. **Expiry-day split** uses the rule: last Thursday, last Tuesday from September 2025,
     moved to the previous session on a holiday.
 15. **A1 is pending** (not failed) while walk-forward trades are below 300 and the holdout
@@ -106,11 +107,12 @@ the `runs` row). `research` needs `research.data_start` and `research.d_end` in
    windows; 36 for three-month windows), then the completeness report.
 2. Fix `research.data_start` and `research.d_end` in `config/backtest.yaml` when M3 starts
    (spec 8.1) and record them.
-3. Historical F&O ban lists, ASM/GSM lists and price-band files. Until they are loaded those
-   labels are estimated, and acceptance counts only trades whose labels are all verified
-   except spread and MIS, so **no trade counts towards the gate yet**. Loaders for these NSE
-   archives are the next M3 piece; NSE often blocks cloud addresses, so the downloads may
-   have to run on Raj's machine or the VPS.
+3. Historical F&O ban lists, ASM/GSM lists and price-band lists, loaded with the
+   `algot data compliance-*` commands ([compliance.md](compliance.md), ADR-0019). Missing
+   evidence fails closed: the instrument-day is excluded and gate criterion A0 stays PENDING
+   until every session of the research period is covered. ASM/GSM history has no public
+   archive; that choice is open for Raj (compliance.md, point 2). NSE often blocks cloud
+   addresses, so the downloads run on Raj's machine or the VPS.
 4. Nifty 500 point-in-time membership (`index_membership`) for the benchmark.
 5. The VPS monthly bill (`research.vps_monthly_inr`) for gate A10.
 6. Runtime: measured on synthetic data at about 1 ms (ORB) and 2 ms (VWAP) per

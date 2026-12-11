@@ -25,6 +25,7 @@ from algot.backtest.report import dumps, trades_csv, trades_hash
 from algot.backtest.research import run_holdout, run_research
 from algot.backtest.runner import HoldoutError, RunSpec, run_backtest
 from algot.backtest.synthetic import SyntheticConfig, make_dataset
+from algot.backtest.universe import CompliancePolicy
 from algot.backtest.walkforward import plan_windows
 from algot.domain.types import Side
 from algot.persistence.db import REPO_ROOT
@@ -56,6 +57,12 @@ def add_parser(sub: Any, common: Common) -> None:
     run.add_argument("--from", dest="start", type=date.fromisoformat)
     run.add_argument("--to", dest="end", type=date.fromisoformat)
     run.add_argument("--scenario", choices=sorted(SCENARIOS), default="base")
+    run.add_argument(
+        "--exploratory",
+        action="store_true",
+        help="keep instrument-days without compliance evidence, labelled estimated "
+        "(diagnostics only; never part of the gate)",
+    )
 
     res = cmd("research", "walk-forward, scenarios, robustness and the gate (no holdout)")
     res.add_argument("--data-start", type=date.fromisoformat)
@@ -170,10 +177,17 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
 
             holdout_start = holdout_start_for(rc.d_end)
         spec = RunSpec(
-            start=start, end=end, scenario=SCENARIOS[args.scenario], holdout_start=holdout_start
+            start=start,
+            end=end,
+            scenario=SCENARIOS[args.scenario],
+            holdout_start=holdout_start,
+            compliance=CompliancePolicy.ESTIMATE
+            if args.exploratory
+            else CompliancePolicy.FAIL_CLOSED,
         )
         notes = {
             "kind": "run",
+            "compliance": spec.compliance.value,
             "params": params.key(),
             "spec_version": SPEC_VERSION,
             "charge_model": CHARGE_MODEL_VERSION,
@@ -190,7 +204,20 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         out = _out_dir(args, settings, rec.run_id or "run")
         sha = _write(out / "trades.csv", trades_csv(result.trades))
         summary = summarise(result.trades).as_dict()
-        _write(out / "summary.json", dumps({"summary": summary, "skips": dict(result.skips)}))
+        gaps = {k: len(v) for k, v in ds.compliance_gaps(start, end).items()}
+        _write(
+            out / "summary.json",
+            dumps(
+                {
+                    "summary": summary,
+                    "skips": dict(result.skips),
+                    "excluded": dict(sorted(result.excluded.items())),
+                    "compliance": spec.compliance.value,
+                    "compliance_missing_sessions": gaps,
+                    "gate_eligible": False,  # a single run never counts toward the gate
+                }
+            ),
+        )
         rec.finish("COMPLETED", {**notes, "trades_sha256": sha, "out": str(out), **summary})
         print(json.dumps({"run": rec.run_id, "out": str(out), **summary}, default=str))
         return 0
@@ -256,6 +283,14 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     if not frozen:
         raise ConfigError("no enabled side with frozen parameters in the report")
     ds = _dataset(args, settings, first if args.synthetic else plan.holdout_start, d_end)
+    holes = {k: v for k, v in ds.compliance_gaps(plan.holdout_start, d_end).items() if v}
+    if holes:
+        # The holdout is spent once; never spend it on sessions that cannot count.
+        raise ConfigError(
+            "refusing to spend the holdout: compliance evidence is missing for "
+            + "; ".join(f"{k} {len(v)} sessions (first {min(v)})" for k, v in sorted(holes.items()))
+            + " (algot data compliance-coverage)"
+        )
     notes = {
         "kind": "holdout",
         "spec_version": SPEC_VERSION,
