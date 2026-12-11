@@ -102,6 +102,7 @@ def run_research(
             vps_monthly=vps_monthly,
             seed=seed,
             resamples=resamples,
+            compliance_gaps=dataset.compliance_gaps(plan.first, plan.pre_holdout_end),
         )
     )
     skips: Counter[str] = Counter()

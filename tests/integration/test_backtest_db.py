@@ -16,6 +16,7 @@ from algot.backtest.runner import HoldoutError
 from algot.cli import main
 from algot.engine.app import ExitCode
 from algot.marketdata.historical import ensure_partitions
+from tests.compliance_seed import COMPLIANCE_TABLES, seed_compliance
 
 pytestmark = pytest.mark.db
 
@@ -32,6 +33,7 @@ def _wipe(engine: Engine) -> None:
     with engine.begin() as conn:
         conn.execute(text("SET LOCAL algot.allow_prune = 'on'"))
         for table in (
+            *COMPLIANCE_TABLES,
             "runs",
             "config_versions",
             "candles_1m",
@@ -107,6 +109,15 @@ def db(migrated_db: Engine) -> Iterator[Engine]:
             ),
             {"b": B, "s": utc(DAYS[-2], 14, 0), "e": utc(DAYS[-2], 15, 30)},
         )
+        # Complete lists for every day; BBB banned on DAYS[5]; AAA under ASM on DAYS[6].
+        seed_compliance(
+            conn,
+            DAYS,
+            ["AAA", "BBB"],
+            banned={DAYS[5]: {"BBB"}},
+            surveillance={DAYS[6]: {"AAA"}},
+            bands={"BBB": 20.0},
+        )
         ensure_partitions(conn, DAYS[0], DAYS[-1])
         rows = []
         for d in DAYS:
@@ -160,6 +171,21 @@ def test_db_dataset_reads_adjusted_bars_and_evidence(db: Engine) -> None:
     assert ds.evidence(A, DAYS[-1]).locked_prev_close is None
     assert ds.evidence(A, DAYS[4]).nifty500 is True
     assert ds.evidence(999, DAYS[4]).fo_member is None
+    a4, b5, a6 = ds.evidence(A, DAYS[4]), ds.evidence(B, DAYS[5]), ds.evidence(A, DAYS[6])
+    assert (a4.fo_ban, a4.surveillance, a4.band_kind, a4.band_pct) == (
+        False,
+        False,
+        "DYNAMIC",
+        None,
+    )
+    assert b5.fo_ban is True
+    assert (b5.band_kind, b5.band_pct) == ("FIXED", 20.0)
+    assert a6.surveillance is True
+    assert ds.compliance_gaps(DAYS[3], DAYS[-1]) == {
+        "FO_BAN": [],
+        "SURVEILLANCE": [],
+        "PRICE_BAND": [],
+    }
     h = ds.data_hash()
     assert len(h) == 64
     assert h == ds.data_hash()
@@ -252,3 +278,50 @@ def test_cli_records_runs_and_refuses_a_second_holdout(
         main(["backtest", "holdout", *base, "--report", str(none), "--confirm-holdout"])
         == ExitCode.CONFIG_ERROR
     )
+
+
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE")
+def test_holdout_refused_and_run_fails_closed_without_compliance_evidence(
+    db: Engine,
+    db_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ALGOT_DATABASE_URL", db_url)
+    with db.begin() as conn:
+        conn.execute(
+            text("DELETE FROM compliance_coverage WHERE dataset = 'FO_BAN' AND trade_date = :d"),
+            {"d": DAYS[-1]},
+        )
+    base = ["--env", "backtest", "--family", "orb", "--out", str(tmp_path)]
+    report = {
+        "meta": {"family": "orb", "run_id": None},
+        "plan": {"first": "2025-03-01", "d_end": str(DAYS[-1])},
+        "sides": {"LONG": {"enabled": True}},
+        "final_params": {"LONG": "n=15,k=2,stop=or_mid,target=none"},
+    }
+    rp = tmp_path / "report.json"
+    rp.write_text(json.dumps(report))
+    hold = ["backtest", "holdout", *base, "--report", str(rp), "--confirm-holdout"]
+    assert main(hold) == ExitCode.CONFIG_ERROR
+    assert "refusing to spend the holdout" in capsys.readouterr().err
+    with db.connect() as conn:
+        assert not store.holdout_spent(conn, "orb")  # nothing was spent
+    period = ["--from", str(DAYS[0]), "--to", str(DAYS[-1])]
+    assert main(["backtest", "run", *base, *period]) == 0
+    out = Path(json.loads(capsys.readouterr().out.strip().splitlines()[-1])["out"])
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["compliance"] == "fail_closed"
+    assert summary["gate_eligible"] is False
+    assert summary["compliance_missing_sessions"] == {
+        "FO_BAN": 1,
+        "SURVEILLANCE": 0,
+        "PRICE_BAND": 0,
+    }
+    assert summary["excluded"]["compliance_missing_ban"] == 2  # AAA and BBB on that day
+    assert main(["backtest", "run", *base, *period, "--exploratory"]) == 0
+    out2 = Path(json.loads(capsys.readouterr().out.strip().splitlines()[-1])["out"])
+    explore = json.loads((out2 / "summary.json").read_text())
+    assert explore["compliance"] == "estimate"
+    assert "compliance_missing_ban" not in explore["excluded"]

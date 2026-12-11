@@ -1,13 +1,16 @@
 """The M3 gate: acceptance criteria A1 to A10 per family (M0 spec section 10).
 
 Metrics use acceptance-universe trades whose filters are all verified except the two always
-estimated (spread, MIS), as section 3.1 requires.
+estimated (spread, MIS), as section 3.1 requires. A0 (ADR-0019) is a precondition: every
+session the gate reads must have a complete F&O-ban, ASM/GSM and price-band list, or the
+gate stays PENDING whatever the other criteria say.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from enum import StrEnum
 
 from algot.backtest.bootstrap import BootstrapResult, pigeonhole_bootstrap
@@ -50,6 +53,9 @@ class GateInputs:
     vps_monthly: float | None = None
     seed: int = 20261207
     resamples: int = 10_000
+    # Sessions without a complete list, per compliance dataset, over every session the gate
+    # reads (walk-forward OOS and, when run, the holdout). None: not checked -> PENDING.
+    compliance_gaps: Mapping[str, Sequence[date]] | None = None
 
 
 @dataclass
@@ -81,9 +87,23 @@ def _pf(x: float) -> str:
     return "inf" if x == float("inf") else f"{x:.3f}"
 
 
+def compliance_criterion(gaps: Mapping[str, Sequence[date]] | None) -> Criterion:
+    rule = "complete F&O ban, ASM/GSM and price-band lists for every session the gate reads"
+    if gaps is None:
+        return Criterion("A0", "Compliance evidence", Verdict.PENDING, "not checked", rule)
+    missing = {k: v for k, v in gaps.items() if v}
+    if not missing:
+        return Criterion("A0", "Compliance evidence", Verdict.PASS, "all sessions covered", rule)
+    value = "; ".join(
+        f"{k} missing {len(v)} sessions (first {min(v)})" for k, v in sorted(missing.items())
+    )
+    return Criterion("A0", "Compliance evidence", Verdict.PENDING, value, rule)
+
+
 def evaluate(inp: GateInputs) -> GateResult:
     wf = inp.wf
     res = GateResult(wf.family.name)
+    res.criteria.append(compliance_criterion(inp.compliance_gaps))
     all_oos = wf.oos()
     oos = verified(all_oos)
     res.verified_oos = oos
@@ -234,4 +254,12 @@ def evaluate(inp: GateInputs) -> GateResult:
     return res
 
 
-__all__ = ["Criterion", "GateInputs", "GateResult", "Verdict", "evaluate", "verified"]
+__all__ = [
+    "Criterion",
+    "GateInputs",
+    "GateResult",
+    "Verdict",
+    "compliance_criterion",
+    "evaluate",
+    "verified",
+]

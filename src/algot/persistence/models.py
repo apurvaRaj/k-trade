@@ -346,6 +346,130 @@ class IndexMembership(Base):
     )
 
 
+# ================================================================ compliance evidence (M3)
+
+COMPLIANCE_DATASETS = ("FO_BAN", "SURVEILLANCE", "PRICE_BAND")
+COMPLIANCE_PARTS = ("ALL", "ASM", "GSM")
+SURVEILLANCE_FRAMEWORKS = ("ASM_LT", "ASM_ST", "ASM_IBC", "GSM", "ESM", "OTHER")
+BAND_KINDS = ("FIXED", "DYNAMIC")
+
+
+class ComplianceFile(Base):
+    """Provenance of every ingested compliance file: source, fetch time, checksum.
+
+    Immutable (a trigger refuses UPDATE and DELETE, except a deliberate prune). The same
+    content is ingested once per dataset (unique checksum), so re-running a load is a no-op.
+    """
+
+    __tablename__ = "compliance_files"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    dataset: Mapped[str]
+    source: Mapped[str]
+    uri: Mapped[str]
+    file_date: Mapped[date | None]
+    fetched_at: Mapped[datetime]
+    fetched_at_basis: Mapped[str]
+    sha256: Mapped[str]
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    rows: Mapped[int]
+    loader_version: Mapped[str]
+    notes: Mapped[dict[str, Any]] = mapped_column(server_default=text("'{}'::jsonb"))
+    ingested_at: Mapped[datetime] = _created_at()
+
+    __table_args__ = (
+        UniqueConstraint("dataset", "sha256"),
+        CheckConstraint(_in("dataset", COMPLIANCE_DATASETS), name="dataset"),
+        CheckConstraint(
+            _in("fetched_at_basis", ("download", "declared", "file_mtime")), name="basis"
+        ),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
+        CheckConstraint("size_bytes > 0", name="size_positive"),
+        CheckConstraint("rows >= 0", name="rows_non_negative"),
+    )
+
+
+class ComplianceCoverage(Base):
+    """A complete list of ``dataset`` (one ``part`` of it) was ingested for ``trade_date``.
+
+    The fail-closed rule rests on this table: a symbol's absence from a list means "not
+    listed" only for dates covered here; any other date has no evidence. Surveillance needs
+    both parts (ASM and GSM); ban lists and price bands have one part (ALL).
+    """
+
+    __tablename__ = "compliance_coverage"
+
+    dataset: Mapped[str]
+    part: Mapped[str]
+    trade_date: Mapped[date]
+    file_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("compliance_files.id"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("dataset", "part", "trade_date"),
+        CheckConstraint(_in("dataset", COMPLIANCE_DATASETS), name="dataset"),
+        CheckConstraint(_in("part", COMPLIANCE_PARTS), name="part"),
+        CheckConstraint(
+            "(dataset = 'SURVEILLANCE') = (part IN ('ASM', 'GSM'))", name="part_matches_dataset"
+        ),
+    )
+
+
+class FoBanEntry(Base):
+    """A security in the NSE F&O ban list (market-wide position limit) on a trade date."""
+
+    __tablename__ = "fo_ban_entries"
+
+    trade_date: Mapped[date]
+    symbol: Mapped[str]  # the company's latest symbol (renames resolved, ADR-0017)
+    raw_symbol: Mapped[str]  # as printed in the file
+    file_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("compliance_files.id"))
+
+    __table_args__ = (PrimaryKeyConstraint("trade_date", "symbol"),)
+
+
+class SurveillanceEntry(Base):
+    """A security under an ASM or GSM framework (or stage) on a trade date."""
+
+    __tablename__ = "surveillance_entries"
+
+    trade_date: Mapped[date]
+    symbol: Mapped[str]
+    framework: Mapped[str]
+    stage: Mapped[str | None]
+    raw_symbol: Mapped[str]
+    file_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("compliance_files.id"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("trade_date", "symbol", "framework"),
+        CheckConstraint(_in("framework", SURVEILLANCE_FRAMEWORKS), name="framework"),
+    )
+
+
+class PriceBand(Base):
+    """The price band that applied to a security on a trade date (NSE complete band list).
+
+    FIXED bands carry a percentage of the previous close; DYNAMIC means "No Band" in NSE's
+    list (derivatives stocks: a dynamic operating range that flexes, not a fixed circuit).
+    """
+
+    __tablename__ = "price_bands"
+
+    trade_date: Mapped[date]
+    symbol: Mapped[str]
+    series: Mapped[str]
+    band_kind: Mapped[str]
+    band_pct: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    raw_symbol: Mapped[str]
+    file_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("compliance_files.id"))
+
+    __table_args__ = (
+        PrimaryKeyConstraint("trade_date", "symbol", "series"),
+        CheckConstraint(_in("band_kind", BAND_KINDS), name="band_kind"),
+        CheckConstraint("(band_kind = 'FIXED') = (band_pct IS NOT NULL)", name="pct_matches_kind"),
+        CheckConstraint("band_pct IS NULL OR band_pct > 0", name="pct_positive"),
+    )
+
+
 # ================================================================ runs and config
 
 

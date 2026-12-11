@@ -4,12 +4,16 @@
 - Bars: ``kite_hist`` 1-minute candles, adjusted on read for corporate actions after their
   download date (ADR-0016). Daily bars are aggregated from the same minute bars.
 - Evidence: F&O membership by token (ADR-0017), Nifty 500 from ``index_membership``,
-  circuit locks from ``market_halts``. F&O ban, ASM/GSM and price-band files are not loaded
-  yet, so those labels are estimated (spec 3.1) until their loaders exist.
+  circuit locks from ``market_halts``, and the F&O ban, ASM/GSM and price-band lists from the
+  compliance tables (``algot data compliance-*``). A date without a complete list, or a
+  covered band list without the instrument, gives None: the universe then excludes the
+  instrument-day (fail closed, ADR-0019).
+- The data hash covers the candles and the checksums of the compliance files in range.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections import OrderedDict, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
@@ -21,6 +25,7 @@ from algot.backtest.dataset import DayEvidence, InstrumentMeta
 from algot.clock import IST
 from algot.domain.ticks import to_paise
 from algot.domain.types import Bar, DailyBar
+from algot.marketdata.compliance.store import ComplianceEvidence, load_evidence
 from algot.marketdata.corporate_actions import adjusted_as_of, adjustment_factor
 from algot.marketdata.historical import candle_data_hash
 from algot.persistence.models import (
@@ -120,6 +125,9 @@ class DbDataset:
             ):
                 self._locks[int(tok)].append((s, e))
             self._daily = self._load_daily(conn, lo, end)
+            self._compliance: ComplianceEvidence = load_evidence(
+                conn, lo, end, symbols=[m.symbol for m in self._meta.values()]
+            )
 
     # ---------------------------------------------------------------- Dataset
 
@@ -151,18 +159,36 @@ class DbDataset:
         if prev is not None and token in self._locks:
             close_at = datetime.combine(prev, time(15, 29), tzinfo=IST)
             locked = any(s <= close_at < e for s, e in self._locks[token])
+        meta = self._meta.get(token)
+        comp = self._compliance
+        band = comp.band(meta.symbol, day) if meta is not None else None
         return DayEvidence(
             fo_member=None if fo is None else _covers(fo, day),
             nifty500=_covers(self._n500.get(token, []), day),
             locked_prev_close=locked,
+            fo_ban=comp.banned(meta.symbol, day) if meta is not None else None,
+            surveillance=comp.under_surveillance(meta.symbol, day) if meta is not None else None,
+            band_kind=band[0] if band is not None else None,
+            band_pct=band[1] if band is not None else None,
         )
+
+    def compliance_gaps(self, start: date, end: date) -> dict[str, list[date]]:
+        return self._compliance.gaps(d for d in self._calendar if start <= d <= end)
 
     def data_hash(self) -> str:
         if self._hash is None:
             start = datetime.combine(self._calendar[0], time(0), tzinfo=IST)
             end = datetime.combine(self._calendar[-1], time(23, 59), tzinfo=IST)
             with self.engine.connect() as conn:
-                self._hash, _ = candle_data_hash(conn, sorted(self._meta), start, end, SOURCE)
+                candles, _ = candle_data_hash(conn, sorted(self._meta), start, end, SOURCE)
+            files = self._compliance.file_hashes
+            if not files:
+                self._hash = candles  # unchanged when no compliance file is loaded
+            else:
+                h = hashlib.sha256(candles.encode())
+                for sha in files:
+                    h.update(f"|compliance|{sha}".encode())
+                self._hash = h.hexdigest()
         return self._hash
 
     # ---------------------------------------------------------------- loading

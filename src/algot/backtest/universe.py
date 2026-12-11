@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
 
-from algot.backtest.dataset import Dataset
+from algot.backtest.dataset import Dataset, DayEvidence
 from algot.domain.types import Bar, DailyBar, Label
 from algot.risk.costs import Bucket, bucket_for
 from algot.strategy.base import (
@@ -31,7 +31,22 @@ PRICE_MAX = 6_000.0
 MDTV_SESSIONS = 20
 ATR_PERIOD = 14
 RVOL_SESSION_MIN_BARS = 0.95  # share of minutes present for a session to count
-DYNAMIC_BAND = 0.10  # F&O stocks without fixed bands: +-10% of base price (estimated)
+DYNAMIC_BAND = 0.10  # "No Band" (dynamic range) stocks: initial +-10% of the previous close
+
+
+class CompliancePolicy(StrEnum):
+    """What a missing F&O-ban, ASM/GSM or price-band record does (ADR-0019)."""
+
+    FAIL_CLOSED = "fail_closed"  # no evidence: the instrument-day is not eligible (default)
+    ESTIMATE = "estimate"  # exploratory runs only: keep it with an estimated label
+
+
+COMPLIANCE_MISSING = {
+    "ban": "compliance_missing_ban",
+    "surveillance": "compliance_missing_surveillance",
+    "band": "compliance_missing_band",
+    "circuit": "compliance_missing_prev_band",
+}
 
 
 class UniverseKind(StrEnum):
@@ -96,12 +111,27 @@ def cumulative_volume(bars: Sequence[Bar]) -> list[int] | None:
     return list(itertools.accumulate(vols))
 
 
+def band_levels(ev: DayEvidence, prev_close: float) -> tuple[float, float]:
+    """Today's band as prices: recorded levels, else a fixed band's percent of the previous
+    close, else the dynamic range's initial +-10% (NSE "No Band" or no evidence)."""
+    if ev.band_low is not None and ev.band_high is not None:
+        return ev.band_low, ev.band_high
+    pct = ev.band_pct / 100 if ev.band_kind == "FIXED" and ev.band_pct else DYNAMIC_BAND
+    return prev_close * (1 - pct), prev_close * (1 + pct)
+
+
 class UniverseBuilder:
     """Walks sessions in order; keeps a rolling 14-session RVOL cache per instrument."""
 
-    def __init__(self, dataset: Dataset, kind: UniverseKind = UniverseKind.ACCEPTANCE) -> None:
+    def __init__(
+        self,
+        dataset: Dataset,
+        kind: UniverseKind = UniverseKind.ACCEPTANCE,
+        compliance: CompliancePolicy = CompliancePolicy.FAIL_CLOSED,
+    ) -> None:
         self.ds = dataset
         self.kind = kind
+        self.compliance = compliance
         self._cum: dict[int, deque[tuple[date, list[int] | None]]] = {}
         self._cal = list(dataset.calendar())
         self._cal_pos = {d: i for i, d in enumerate(self._cal)}
@@ -132,6 +162,32 @@ class UniverseBuilder:
         n = len(complete)
         return [sum(c[i] for c in complete) / n for i in range(SESSION_BARS)]
 
+    def locked_prev_close(
+        self, token: int, ev: DayEvidence, prior: Sequence[date], daily: Sequence[DailyBar]
+    ) -> bool | None:
+        """Was the previous session's close locked at its band? None: no evidence.
+
+        Recorded circuit locks win. Otherwise the previous session's band list decides: no
+        fixed band (NSE "No Band", a dynamic range that flexes) cannot lock at a fixed limit;
+        a fixed band locks when the previous close sits within half a tick of the limit
+        implied by the close before it.
+        """
+        if ev.locked_prev_close is not None:
+            return ev.locked_prev_close
+        if not prior:
+            return None
+        prev = self.ds.evidence(token, prior[-1])
+        if prev.band_kind == "DYNAMIC":
+            return False
+        if prev.band_kind != "FIXED" or prev.band_pct is None:
+            return None
+        if len(prior) < 2 or len(daily) < 2 or daily[-2].day != prior[-2]:
+            return None
+        base, close = daily[-2].close, daily[-1].close
+        half_tick = self.ds.instruments()[token].tick_paise / 200
+        up, down = base * (1 + prev.band_pct / 100), base * (1 - prev.band_pct / 100)
+        return close >= up - half_tick or close <= down + half_tick
+
     def build(self, day: date) -> DayUniverse:
         uni = DayUniverse(day)
         meta = self.ds.instruments()
@@ -141,6 +197,7 @@ class UniverseBuilder:
             if token == self.ds.index_token:
                 continue
             ev = self.ds.evidence(token, day)
+            strict = self.compliance is CompliancePolicy.FAIL_CLOSED
             labels: dict[str, Label] = {}
             if self.kind is UniverseKind.ACCEPTANCE:
                 if ev.fo_member is None:
@@ -151,6 +208,9 @@ class UniverseBuilder:
                 labels["fo"] = Label.VERIFIED
                 if ev.fo_ban:
                     uni.excluded["fo_ban"] += 1
+                    continue
+                if ev.fo_ban is None and strict:
+                    uni.excluded[COMPLIANCE_MISSING["ban"]] += 1
                     continue
                 labels["ban"] = Label.ESTIMATED if ev.fo_ban is None else Label.VERIFIED
             else:
@@ -175,15 +235,24 @@ class UniverseBuilder:
                 uni.excluded["liquidity"] += 1
                 continue
             labels["liquidity"] = Label.VERIFIED
-            if ev.locked_prev_close:
+            if strict and not ev.has_band:
+                uni.excluded[COMPLIANCE_MISSING["band"]] += 1
+                continue
+            locked = self.locked_prev_close(token, ev, prior, daily)
+            if locked:
                 uni.excluded["circuit"] += 1
                 continue
-            has_band = ev.band_low is not None and ev.band_high is not None
+            if strict and locked is None:
+                uni.excluded[COMPLIANCE_MISSING["circuit"]] += 1
+                continue
             labels["circuit"] = (
-                Label.VERIFIED if has_band and ev.locked_prev_close is not None else Label.ESTIMATED
+                Label.VERIFIED if ev.has_band and locked is not None else Label.ESTIMATED
             )
             if ev.surveillance:
                 uni.excluded["surveillance"] += 1
+                continue
+            if strict and ev.surveillance is None:
+                uni.excluded[COMPLIANCE_MISSING["surveillance"]] += 1
                 continue
             labels["surveillance"] = Label.ESTIMATED if ev.surveillance is None else Label.VERIFIED
             labels["mis"] = Label.ESTIMATED
@@ -192,10 +261,7 @@ class UniverseBuilder:
             if atr is None or atr <= 0:
                 uni.excluded["no_atr"] += 1
                 continue
-            band_low = ev.band_low if ev.band_low is not None else prev_close * (1 - DYNAMIC_BAND)
-            band_high = (
-                ev.band_high if ev.band_high is not None else prev_close * (1 + DYNAMIC_BAND)
-            )
+            band_low, band_high = band_levels(ev, prev_close)
             m = meta[token]
             ctx = InstrumentDay(
                 token=token,
@@ -213,12 +279,15 @@ class UniverseBuilder:
 
 
 __all__ = [
+    "COMPLIANCE_MISSING",
     "PRICE_MAX",
     "PRICE_MIN",
+    "CompliancePolicy",
     "DayUniverse",
     "Member",
     "UniverseBuilder",
     "UniverseKind",
+    "band_levels",
     "cumulative_volume",
     "wilder_atr",
 ]

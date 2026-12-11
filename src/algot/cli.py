@@ -10,6 +10,8 @@ M3 commands (research backtests; see docs/backtest.md):
 M2 commands (market data; see docs/marketdata.md):
   algot data <calendar-sync|instruments-sync|backfill|fo-membership|corporate-actions|
               halts|record|eod|completeness> --env paper [...]
+  algot data <compliance-ban|compliance-bands|compliance-surveillance|compliance-coverage>
+              --env paper [...]   (docs/compliance.md)
 Live mode additionally needs --confirm-live.
 """
 

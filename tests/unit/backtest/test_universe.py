@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 
 import pytest
 
 from algot.backtest.dataset import DayEvidence
 from algot.backtest.synthetic import weekdays
-from algot.backtest.universe import UniverseBuilder, UniverseKind, cumulative_volume, wilder_atr
+from algot.backtest.universe import (
+    CompliancePolicy,
+    UniverseBuilder,
+    UniverseKind,
+    band_levels,
+    cumulative_volume,
+    wilder_atr,
+)
 from algot.domain.types import DailyBar, Label
 
 from .helpers import INDEX, bar, dataset_with, flat_day
@@ -37,16 +45,21 @@ def build(
     dailies: dict[int, list[DailyBar]],
     kind: UniverseKind = UniverseKind.ACCEPTANCE,
     minutes: dict | None = None,
+    compliance: CompliancePolicy = CompliancePolicy.FAIL_CLOSED,
+    prev_evidence: dict[int, DayEvidence] | None = None,
 ):  # type: ignore[no-untyped-def,type-arg]
     ds = dataset_with(
         [TODAY],
         minutes or {},
         tokens=sorted(dailies),
         daily=dailies,
-        evidence={(t, TODAY): e for t, e in evidence.items()},
+        evidence={
+            **{(t, DAYS[-2]): e for t, e in (prev_evidence or {}).items()},
+            **{(t, TODAY): e for t, e in evidence.items()},
+        },
         calendar=DAYS,
     )
-    return UniverseBuilder(ds, kind).build(TODAY)
+    return UniverseBuilder(ds, kind, compliance).build(TODAY)
 
 
 def test_wilder_atr_by_hand() -> None:
@@ -65,13 +78,14 @@ def test_filters_and_labels() -> None:
     dailies[8] = daily(1000.0, liquid, DAYS[:10])  # history ends early: no previous close
     dailies[9] = daily(1000.0, liquid, DAYS[-11:-1])  # only 10 sessions of history
     ev = {t: FULL for t in dailies}
-    ev[2] = DayEvidence(fo_member=True)  # ban, circuit, ASM unknown -> estimated
+    ev[2] = DayEvidence(fo_member=True)  # ban, circuit, ASM unknown -> excluded (fail closed)
     ev[5] = DayEvidence(fo_member=None)
     ev[6] = DayEvidence(fo_member=True, fo_ban=True)
-    ev[7] = DayEvidence(fo_member=True, surveillance=True)
+    ev[7] = replace(FULL, surveillance=True)
     uni = build(ev, dailies)
-    assert sorted(uni.members) == [1, 2]
+    assert sorted(uni.members) == [1]
     assert uni.excluded == {
+        "compliance_missing_ban": 1,
         "price": 1,
         "liquidity": 1,
         "fo_no_evidence": 1,
@@ -80,7 +94,10 @@ def test_filters_and_labels() -> None:
         "no_prev_close": 1,
         "short_history": 1,
     }
-    m1, m2 = uni.members[1], uni.members[2]
+    explore = build(ev, dailies, compliance=CompliancePolicy.ESTIMATE)
+    assert sorted(explore.members) == [1, 2]
+    assert "compliance_missing_ban" not in explore.excluded
+    m1, m2 = uni.members[1], explore.members[2]
     assert m1.verified
     assert not m2.verified
     assert m2.labels["ban"] is Label.ESTIMATED
@@ -92,15 +109,74 @@ def test_filters_and_labels() -> None:
     assert (m1.ctx.band_low, m1.ctx.band_high) == (800.0, 1200.0)
     assert (m2.ctx.band_low, m2.ctx.band_high) == pytest.approx((900.0, 1100.0))  # +-10%
     assert m1.ctx.rvol_baseline is None  # no minute history
-    locked = build({1: DayEvidence(fo_member=True, locked_prev_close=True)}, {1: dailies[1]})
+    locked = build({1: replace(FULL, locked_prev_close=True)}, {1: dailies[1]})
     assert locked.excluded["circuit"] == 1
     bench = build(
         {1: DayEvidence(fo_member=False, nifty500=True), 2: DayEvidence()},
         {1: dailies[1], 2: dailies[2]},
         UniverseKind.BENCHMARK,
+        compliance=CompliancePolicy.ESTIMATE,
     )
     assert sorted(bench.members) == [1]
     assert build({1: DayEvidence(fo_member=False)}, {1: dailies[1]}).members == {}
+
+
+@pytest.mark.req("A-FILTER-EVIDENCE")
+def test_missing_compliance_evidence_fails_closed() -> None:
+    """ADR-0019: no ban, ASM/GSM or band evidence for a date -> the instrument-day is out."""
+    dailies = {t: daily(1000.0, 3_000_000) for t in range(1, 6)}
+    dyn = dict(fo_member=True, fo_ban=False, surveillance=False, band_kind="DYNAMIC")
+    ev = {
+        1: DayEvidence(**dyn),  # complete: in, every label verified
+        2: DayEvidence(**{**dyn, "fo_ban": None}),
+        3: DayEvidence(**{**dyn, "surveillance": None}),
+        4: DayEvidence(**{**dyn, "band_kind": None}),
+        5: DayEvidence(**dyn),  # previous session has no band list -> lock unknown
+    }
+    prev = {t: DayEvidence(band_kind="DYNAMIC") for t in (1, 2, 3, 4)}
+    uni = build(ev, dailies, prev_evidence=prev)
+    assert sorted(uni.members) == [1]
+    assert uni.members[1].verified
+    assert uni.members[1].labels["circuit"] is Label.VERIFIED
+    assert uni.excluded == {
+        "compliance_missing_ban": 1,
+        "compliance_missing_surveillance": 1,
+        "compliance_missing_band": 1,
+        "compliance_missing_prev_band": 1,
+    }
+    # Benchmark (Nifty 500) fails closed on surveillance and bands too; ban does not apply.
+    bench = build(
+        {1: DayEvidence(nifty500=True, surveillance=False, band_kind="DYNAMIC")},
+        {1: dailies[1]},
+        UniverseKind.BENCHMARK,
+        prev_evidence={1: DayEvidence(band_kind="DYNAMIC")},
+    )
+    assert sorted(bench.members) == [1]
+    bench_missing = build({1: DayEvidence(nifty500=True)}, {1: dailies[1]}, UniverseKind.BENCHMARK)
+    assert bench_missing.excluded == {"compliance_missing_band": 1}
+
+
+def test_fixed_band_locks_and_levels() -> None:
+    """A FIXED band from the previous session's list decides whether yesterday was locked."""
+    base = DAYS[:-1]
+    closes = [1000.0] * (len(base) - 1) + [1050.0]  # +5% on the last session
+    bars = [DailyBar(d, c, c + 1, c - 60, c, 3_000_000) for d, c in zip(base, closes, strict=True)]
+    today = DayEvidence(
+        fo_member=True, fo_ban=False, surveillance=False, band_kind="FIXED", band_pct=5.0
+    )
+    locked = build(
+        {1: today}, {1: bars}, prev_evidence={1: DayEvidence(band_kind="FIXED", band_pct=5.0)}
+    )
+    assert locked.excluded == {"circuit": 1}
+    wide = build(
+        {1: today}, {1: bars}, prev_evidence={1: DayEvidence(band_kind="FIXED", band_pct=10.0)}
+    )
+    m = wide.members[1]
+    assert m.verified
+    assert (m.ctx.band_low, m.ctx.band_high) == pytest.approx((997.5, 1102.5))  # +-5% of 1050
+    assert band_levels(DayEvidence(band_kind="DYNAMIC"), 100.0) == pytest.approx((90.0, 110.0))
+    recorded = DayEvidence(band_low=1.0, band_high=2.0, band_kind="FIXED", band_pct=5.0)
+    assert band_levels(recorded, 100.0) == (1.0, 2.0)
 
 
 def test_rvol_baseline_needs_12_of_14_complete_sessions() -> None:

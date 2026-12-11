@@ -22,7 +22,13 @@ from algot.backtest.simbroker import (
     stop_fill,
     volume_cap,
 )
-from algot.backtest.universe import DayUniverse, Member, UniverseBuilder, UniverseKind
+from algot.backtest.universe import (
+    CompliancePolicy,
+    DayUniverse,
+    Member,
+    UniverseBuilder,
+    UniverseKind,
+)
 from algot.clock import IST
 from algot.domain.types import Bar, EntryProposal, Side
 from algot.risk.costs import BASE, CostModel, Scenario
@@ -92,6 +98,9 @@ class RunSpec:
     end: date
     scenario: Scenario = BASE
     universe: UniverseKind = UniverseKind.ACCEPTANCE
+    # Missing compliance evidence excludes the instrument-day (ADR-0019); ESTIMATE only for
+    # exploratory ``backtest run --exploratory``, whose trades never reach the gate.
+    compliance: CompliancePolicy = CompliancePolicy.FAIL_CLOSED
     limits: DailyLimits = field(default_factory=DailyLimits)
     sizing: SizingLimits = field(default_factory=SizingLimits)
     holdout_start: date | None = None  # sessions on or after it are refused...
@@ -585,7 +594,7 @@ def run_many(
     _check_holdout(sessions, spec)
     model = model or CostModel(scenario=spec.scenario)
     decision_model = CostModel(schedule=model.schedule, version=model.version)
-    builder = UniverseBuilder(dataset, spec.universe)
+    builder = UniverseBuilder(dataset, spec.universe, spec.compliance)
     sets = {k: f() for k, f in sorted(factories.items())}
     totals = {k: RunResult() for k in sets}
     for day in sessions:

@@ -31,10 +31,29 @@ class DayEvidence:
     fo_member: bool | None = None
     fo_ban: bool | None = None
     surveillance: bool | None = None  # ASM or GSM
-    band_low: float | None = None
+    band_low: float | None = None  # absolute band levels, when known as prices
     band_high: float | None = None
     locked_prev_close: bool | None = None
     nifty500: bool | None = None
+    band_kind: str | None = None  # FIXED or DYNAMIC (NSE "No Band"), from the band list
+    band_pct: float | None = None  # FIXED band, percent of the previous close
+
+    @property
+    def has_band(self) -> bool:
+        return self.band_kind is not None or (
+            self.band_low is not None and self.band_high is not None
+        )
+
+
+COMPLIANCE_DATASETS = ("FO_BAN", "SURVEILLANCE", "PRICE_BAND")
+
+
+def _covers(ev: DayEvidence, dataset: str) -> bool:
+    if dataset == "FO_BAN":
+        return ev.fo_ban is not None
+    if dataset == "SURVEILLANCE":
+        return ev.surveillance is not None
+    return ev.has_band
 
 
 class Dataset(Protocol):
@@ -53,6 +72,10 @@ class Dataset(Protocol):
 
     def evidence(self, token: int, day: date) -> DayEvidence: ...
 
+    def compliance_gaps(self, start: date, end: date) -> dict[str, list[date]]:
+        """Sessions in [start, end] without a complete list, per compliance dataset."""
+        ...
+
     def data_hash(self) -> str: ...
 
 
@@ -66,6 +89,9 @@ class MemoryDataset:
     minutes: dict[tuple[int, date], list[Bar]] = field(default_factory=dict)
     evidence_map: dict[tuple[int, date], DayEvidence] = field(default_factory=dict)
     calendar_days: list[date] | None = None  # every trading day with data, incl. lookback
+    # Dates with a complete list per compliance dataset; None derives it from evidence_map
+    # (a date is covered when any instrument has evidence of that kind on it).
+    compliance_days: dict[str, set[date]] | None = None
     _hash: str | None = None
 
     def sessions(self) -> Sequence[date]:
@@ -85,6 +111,20 @@ class MemoryDataset:
 
     def evidence(self, token: int, day: date) -> DayEvidence:
         return self.evidence_map.get((token, day), DayEvidence())
+
+    def compliance_gaps(self, start: date, end: date) -> dict[str, list[date]]:
+        if self.compliance_days is None:
+            days: dict[str, set[date]] = {k: set() for k in COMPLIANCE_DATASETS}
+            for (_, d), ev in self.evidence_map.items():
+                for k in COMPLIANCE_DATASETS:
+                    if _covers(ev, k):
+                        days[k].add(d)
+            self.compliance_days = days
+        sessions = [d for d in self.session_days if start <= d <= end]
+        return {
+            k: [d for d in sessions if d not in self.compliance_days.get(k, set())]
+            for k in COMPLIANCE_DATASETS
+        }
 
     def data_hash(self) -> str:
         """SHA-256 over every bar and evidence row, in a fixed order."""
@@ -120,6 +160,7 @@ class MemoryDataset:
             minutes=self.minutes,
             evidence_map=self.evidence_map,
             calendar_days=list(self.calendar()),
+            compliance_days=self.compliance_days,
             _hash=self._hash,
         )
 
@@ -128,4 +169,11 @@ def sessions_between(days: Iterable[date], start: date, end: date) -> list[date]
     return [d for d in days if start <= d <= end]
 
 
-__all__ = ["Dataset", "DayEvidence", "InstrumentMeta", "MemoryDataset", "sessions_between"]
+__all__ = [
+    "COMPLIANCE_DATASETS",
+    "Dataset",
+    "DayEvidence",
+    "InstrumentMeta",
+    "MemoryDataset",
+    "sessions_between",
+]

@@ -10,9 +10,10 @@ import argparse
 import asyncio
 import csv
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import httpx
 from sqlalchemy import Engine, select
@@ -25,8 +26,10 @@ from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
 from algot.marketdata import symbol_changes as sc
 from algot.marketdata.bars import BarBuilder
-from algot.marketdata.calendar import NseCalendar, load_session_days, sync_calendar
+from algot.marketdata.calendar import NseCalendar, SessionDay, load_session_days, sync_calendar
 from algot.marketdata.completeness import build_report, report_event_payload
+from algot.marketdata.compliance import fetch as cf
+from algot.marketdata.compliance import loaders as cl
 from algot.marketdata.historical import backfill, repull_stale, stale_histories
 from algot.marketdata.instruments import symbol_map, sync_instruments
 from algot.marketdata.live import LiveBarService, TickRecorder, session_until
@@ -81,6 +84,40 @@ def add_parser(
     p.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
     p.add_argument("--symbols", help="default: point-in-time F&O members")
     p.add_argument("--out", type=Path)
+
+    # Compliance evidence for the backtest gate (ADR-0019, docs/compliance.md). Public NSE
+    # files only; no Kite keys. Missing dates are never filled from other dates.
+    def compliance(name: str, help_: str) -> argparse.ArgumentParser:
+        p = cmd(name, help_)
+        p.add_argument("--fetched-at", type=_aware, help="declare the fetch time (ISO, with zone)")
+        p.add_argument(
+            "--replace", action="store_true", help="supersede a different file for a covered date"
+        )
+        return p
+
+    for name, what in (("compliance-ban", "F&O ban lists"), ("compliance-bands", "price bands")):
+        p = compliance(name, f"load NSE {what} from a folder, optionally downloading them first")
+        p.add_argument("--dir", type=Path, help="default: <data_dir>/compliance/<kind>")
+        p.add_argument("--download-from", type=date.fromisoformat)
+        p.add_argument("--download-to", type=date.fromisoformat)
+    p = compliance("compliance-surveillance", "load ASM/GSM lists (snapshot or history CSV)")
+    sv = p.add_mutually_exclusive_group(required=True)
+    sv.add_argument("--snapshot", nargs=2, type=Path, metavar=("ASM_JSON", "GSM_JSON"))
+    sv.add_argument("--download", action="store_true", help="fetch today's ASM and GSM lists")
+    sv.add_argument("--intervals", type=Path, help="history CSV (docs/compliance.md)")
+    p.add_argument("--covers-from", type=date.fromisoformat, help="with --intervals")
+    p.add_argument("--covers-to", type=date.fromisoformat, help="with --intervals")
+    p = cmd("compliance-coverage", "report sessions without compliance evidence")
+    p.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
+    p.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
+    p.add_argument("--out", type=Path)
+
+
+def _aware(text: str) -> datetime:
+    at = datetime.fromisoformat(text)
+    if at.tzinfo is None:
+        raise argparse.ArgumentTypeError("--fetched-at needs a time zone, e.g. +05:30")
+    return at
 
 
 def _source(settings: Settings, fixtures: Path | None) -> MarketDataSource:
@@ -240,6 +277,9 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     if not sessions:
         raise ConfigError("trading_calendar is empty: run `algot data calendar-sync` first")
 
+    if cmd.startswith("compliance-"):
+        return _compliance(args, settings, engine, sessions, now)
+
     if cmd == "backfill":
         tokens = _tokens(engine, args.symbols)
         results = backfill(
@@ -352,3 +392,69 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         return 0 if comp.passes else 1
 
     raise ConfigError(f"unknown data command {cmd}")  # pragma: no cover
+
+
+def _compliance(
+    args: argparse.Namespace,
+    settings: Settings,
+    engine: Engine,
+    sessions: Mapping[date, SessionDay],
+    now: Callable[[], datetime],
+) -> int:
+    cmd = args.data_command
+    trading = sorted(d for d, s in sessions.items() if s.is_trading)
+    root = _data_dir(settings) / "compliance"
+    if cmd == "compliance-coverage":
+        days = [d for d in trading if args.start <= d <= args.end]
+        cov = cl.coverage_report(engine, days)
+        out = args.out or _data_dir(settings) / "reports"
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"compliance_coverage_{args.start:%Y%m%d}_{args.end:%Y%m%d}.md"
+        path.write_text(cov.to_markdown(), encoding="utf-8")
+        missing = {k: len(v) for k, v in cov.gaps.items()}
+        print(f"compliance coverage: {cov.sessions} sessions, missing {missing}; report in {path}")
+        return 0 if cov.complete else 1
+
+    opts: dict[str, Any] = {"fetched_at": args.fetched_at, "replace": args.replace}
+    rep: cl.LoadReport
+    if cmd == "compliance-surveillance":
+        dest = root / "surveillance"
+        if args.intervals is not None:
+            if args.covers_from is None or args.covers_to is None:
+                raise ConfigError("--intervals needs --covers-from and --covers-to")
+            rep = cl.load_surveillance_intervals(
+                engine, args.intervals, args.covers_from, args.covers_to, trading, **opts
+            )
+        else:
+            if args.download:
+                asm, gsm = cf.fetch_surveillance(dest, now)
+            else:
+                asm, gsm = args.snapshot
+            opens = {d: s.open_at() for d, s in sessions.items() if s.is_trading}
+            rep = cl.load_surveillance_snapshot(engine, asm, gsm, opens, **opts)
+    else:
+        ban = cmd == "compliance-ban"
+        dest = args.dir or root / ("fo_ban" if ban else "price_bands")
+        if args.download_from is not None:
+            end = args.download_to or args.download_from
+            days = [d for d in trading if args.download_from <= d <= end]
+            got = cf.download_daily(cf.ban_url if ban else cf.band_url, days, dest, now)
+            print(
+                f"download: {len(got.saved)} saved, {len(got.present)} already present, "
+                f"NSE had no file for {len(got.missing)} sessions"
+            )
+        files = cf.data_files(dest, (".csv",))
+        if not files:
+            print(f"no files in {dest}")
+            return 1
+        rep = (
+            cl.load_ban_files(engine, files, **opts)
+            if ban
+            else cl.load_band_files(engine, files, trading, **opts)
+        )
+    with engine.begin() as conn:
+        record_event(conn, "compliance_loaded", rep.as_dict(), now())
+    print(rep.summary())
+    for err in rep.errors:
+        print(f"  error: {err}")
+    return 0 if rep.ok else 1

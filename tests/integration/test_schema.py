@@ -411,4 +411,4 @@ def test_downgrade_and_upgrade_round_trip(db_url: str, migrated_db: Engine) -> N
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     with migrated_db.connect() as connection:
-        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0003"
+        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0004"
