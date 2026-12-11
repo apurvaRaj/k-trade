@@ -1,0 +1,141 @@
+# Market data (M2)
+
+What M2 built, the rules it follows, how to run it, and what is still open. Sources:
+architecture v2.1 ("Bar building and repair", data-source contract), addendum v2.1.1 (P0-08,
+P1-02, P1-03, P1-07, "Prices"), M0 research spec sections 2, 3 and 8.1, ADR-0016 and ADR-0017.
+
+## Components
+
+| Module | Does |
+|---|---|
+| `broker/marketdata.py` | Broker-neutral types and the `MarketDataSource` / `TickFeed` interfaces |
+| `broker/kite.py` | Kite v3: instrument dump, historical minute candles (60-day windows, 3 req/s), binary tick parser, WebSocket feed with reconnect and resubscribe in full mode |
+| `broker/fixtures.py` | The same interfaces from recorded files; tick-recording replay |
+| `marketdata/calendar.py` + `nse_calendar.yaml` | NSE sessions 2023 to 2026: holidays, special and Muhurat sessions, breaks |
+| `marketdata/instruments.py` | Instrument master (NSE EQ and indices) with renames and retirements logged |
+| `marketdata/symbol_changes.py` | NSE symbol-change list and point-in-time resolution to a company's latest symbol |
+| `marketdata/fo_membership.py` | Point-in-time F&O membership from NSE F&O bhavcopies (legacy and UDiFF formats), renames merged |
+| `marketdata/corporate_actions.py` | Splits and bonuses from NSE's corporate-actions CSV; the adjustment factor used on read |
+| `marketdata/historical.py` | Backfill with validation, provenance and correction log; download dates and re-pulls; dataset hash |
+| `marketdata/bars.py` | Pure tick-to-1-minute bar builder |
+| `marketdata/live.py` | Live bar service and tick recorder |
+| `marketdata/repair.py` | End-of-day fetch and live-vs-broker comparison; pre-open volume verdict |
+| `marketdata/completeness.py` | Completeness report by category, with survivorship |
+| `marketdata/cli.py` | `algot data ...` commands |
+
+Schema changes are in migration `0002`: `candles_1m.ingest_event_id`, symbol-keyed
+`fo_membership`, and `market_halts`. Migration `0003` adds `hist_downloads` and
+`symbol_changes` (review answers, 10 Dec).
+
+## Bar rules (FR-03)
+
+- Bars cover [t, t+60 s) of exchange time, 09:15 to 15:29 bar starts on a normal day.
+- Volume = cumulative day volume at the bar's last tick minus the last cumulative volume seen
+  before the bar started. The 09:15 baseline is the pre-open matched volume when a pre-open
+  tick was seen; otherwise the first bar is flagged `PREOPEN_UNKNOWN`.
+- Volume that cannot be placed in a minute (feed gap, first observation after 09:15, minutes
+  without ticks while volume moved, a tick arriving after its bar closed) is stored as
+  `unattributed_volume` on the next bar, which is flagged. For each instrument-day,
+  sum(volume + unattributed) + unplaced = last cumulative - first baseline (property-tested).
+- A fall in cumulative volume flags the bar `VOLUME_RESET`; 3 resets in a day raise a
+  `bar_volume_resets` event for alerting (M4 sends it).
+- Bars close 2 s after their end and never change afterwards; live bars are insert-only.
+- Minutes with no ticks while the feed stayed connected and volume did not move are stored as
+  synthetic zero-volume bars flagged `NO_TRADE | SYNTHETIC`: the direct evidence the
+  completeness report needs.
+- Flags (`quality_flags`, never renumbered): INCOMPLETE 1, UNATTRIBUTED 2, VOLUME_RESET 4,
+  PREOPEN_UNKNOWN 8, LATE_TICK 16, NO_TRADE 32, SYNTHETIC 64, EXCLUDED 128. Strategies skip
+  any bar with 1, 2, 4, 8, 16 or 128 (`bars.UNUSABLE`).
+
+## Historical data and provenance (FR-04)
+
+- `kite_hist` is the canonical research dataset; `live` rows are never touched by ingestion.
+- Each request writes one `hist_ingest` event (window, SHA-256 of the response body, counts);
+  each bar it writes carries that event id.
+- Re-downloads are idempotent. A changed bar's old and new values go into a
+  `candle_correction` event before the update. A bar missing from a re-download is logged and
+  kept.
+- Validation: impossible bars (high below low, non-positive price, not on a minute, outside the
+  session or on a closed day, duplicate) are not stored and are logged as `candle_rejected`. A
+  bar that moves more than 10% from the last good close is stored flagged `EXCLUDED`.
+- Kite history arrives split- and bonus-adjusted as of the download date (ADR-0016).
+  `hist_downloads` records each instrument's covered range and oldest and latest download
+  day. When a split or bonus goes ex after the oldest download day, `repull-adjusted`
+  re-downloads that instrument's whole range so all its bars share one basis; until then,
+  research reads apply only the later actions. `candle_data_hash` gives the hash for `runs.data_hash`.
+
+## Completeness report (P1-03, P1-07)
+
+Every expected minute of every instrument-day in scope lands in exactly one category:
+complete, halt (including special-session breaks), excluded, no_trade (live evidence only),
+missing (live saw trades, broker has no candle), unresolved (no evidence). The target is
+missing + unresolved under 0.1% of expected minutes, on point-in-time F&O members on days with
+membership evidence. Members with no history at all are reported in the survivorship table
+(full / partial / none) instead of the minute counts. The report states the no-history count
+and its share of members, and flags it above `market_data.no_history_flag_pct` (5%); the flag
+is a warning and does not change PASS/FAIL; a member with history but a missing
+day counts that whole day as unresolved.
+
+## End-of-day repair
+
+`algot data eod` fetches the day's broker candles, stores them, and puts every minute in one
+category: match, volume_diff, price_diff, live_unusable, both_no_trade,
+live_traded_hist_missing, hist_only. Volume tolerance is 5% per bar (config). It also votes,
+per instrument with a pre-open tick, whether Kite's 09:15 candle includes pre-open volume; the
+verdict needs at least 3 agreeing instruments and twice as many agreeing as inconclusive.
+
+## Commands
+
+All take `--env paper`. Broker access needs `ALGOT_KITE_API_KEY` and `ALGOT_KITE_ACCESS_TOKEN`
+(from the day's manual login) in the environment, never in files; `--fixtures DIR` uses
+recorded fixtures instead.
+
+```
+algot data calendar-sync --env paper
+algot data instruments-sync --env paper
+algot data symbol-changes --env paper --download                  # or --csv symbolchange.csv
+algot data fo-membership --env paper --download-from 2023-01-01   # NSE archives -> var/data/bhavcopy_fo
+algot data corporate-actions --env paper --csv CF-CA-equities.csv  # NSE corporate actions export
+algot data halts --env paper --csv halts.csv                       # symbol,kind,start,end,source,note
+algot data backfill --env paper --from 2023-01-02 --to 2026-12-04  # default: all F&O members
+algot data repull-adjusted --env paper                             # after corporate-actions reports stale histories
+algot data record --env paper --symbols RELIANCE,INFY,...          # in market hours, until the close
+algot data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
+algot data completeness --env paper --from 2023-01-02 --to 2026-12-04
+algot data compliance-ban --env paper --download-from 2023-01-02    # F&O ban lists (docs/compliance.md)
+algot data compliance-bands --env paper --download-from 2023-01-02  # price-band lists
+algot data compliance-surveillance --env paper --download           # today's ASM/GSM lists
+algot data compliance-coverage --env paper --from 2023-01-02 --to 2026-12-04
+```
+
+Order for a fresh database: calendar-sync, instruments-sync, symbol-changes, fo-membership,
+corporate-actions, backfill, completeness, then the compliance loaders (symbol-changes must
+come before them so renamed symbols resolve). After each new corporate-actions load, run
+repull-adjusted if it reports stale histories.
+
+## First real-data run (once Kite credentials exist)
+
+1. Run the commands above for a short window (one month, five instruments) and read the
+   completeness report.
+2. Record 5 sessions for 20 to 50 liquid F&O names, run `eod` after each, and check the
+   per-bar match rate and the pre-open verdict. This is the M2 gate item "live bar volume
+   within tolerance of broker candles for 5 sessions" and settles the pre-open convention.
+3. Copy one recorded session into `tests/fixtures/kite/` to replace the synthetic tick
+   frames with a real recording.
+4. Spot-check Kite's adjustment for one split and one bonus against NSE records (ADR-0016).
+   Check that `symbol-changes --download` parses NSE's live file and that a known rename
+   (ZOMATO to ETERNAL, April 2025) comes out as one member (ADR-0017).
+5. Run the full backfill (at least 2 years) and the completeness report on the acceptance
+   universe; Raj decides on vendor data from the survivorship table.
+
+## Open items
+
+- The pre-open volume convention is unknown until step 2 above; the first bar stays flagged
+  where pre-open volume could not be separated.
+- 2023 holidays in `nse_calendar.yaml` are from memory of the NSE circular and need checking
+  before 2023 data is used; 2027 needs adding when NSE publishes it (mid-December 2026).
+- F&O ban list, ASM/GSM and price-band evidence (M0 spec section 3.1): loaders built in M3
+  ([compliance.md](compliance.md)); ASM/GSM history still needs a source.
+- Nifty 500 `index_membership` is not loaded yet (benchmark universe, M3).
+- The fixtures are synthetic but follow Kite's documented formats; the contract tests run
+  the Kite client against them, and `ALGOT_KITE_CONTRACT_LIVE=1` runs them against Kite.

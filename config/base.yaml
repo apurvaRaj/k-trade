@@ -1,0 +1,54 @@
+# AlgoT base configuration. No secrets here: secrets come from ALGOT_* environment variables.
+# Values above the hard ceilings in src/algot/settings.py are rejected at start-up.
+# Risk defaults are the v2.1 proposals for Rs 1 lakh at 1x; final values come from the M0 research spec.
+
+capital:
+  capital_inr: 100000
+  leverage: 1                 # frozen 7 Dec 2026; hard ceiling 1
+  venture_stop_inr: 25000     # trading losses + running costs; hard ceiling 25000, latches
+
+risk:
+  risk_per_trade_pct: 0.5     # Rs 500 at Rs 1 lakh, including estimated costs
+  daily_loss_cap_inr: 1500
+  max_open_positions: 3       # hard ceiling 5
+  max_orders_per_day: 40
+  max_order_notional_inr: 100000
+  entry_collar_pct: 0.5       # entries only; exits use exit_pricing
+  max_consecutive_losses: 3
+  data_stale_seconds: 30
+  unknown_order_breaker_seconds: 60
+
+session:                      # IST
+  pre_open_prep: "08:30"
+  universe_build: "09:00"
+  entry_window_start: "09:20"
+  entry_window_end: "14:45"
+  flatten: "15:10"
+  flatten_escalate: "15:15"
+  close: "15:30"
+
+exit_pricing:                 # addendum P0-01 / P0-10
+  ladder_offsets_pct: [0.25, 0.5, 1.0, 2.0]   # then the circuit limit
+  step_seconds: 5
+  escalate_seconds: 30
+  depth_max_age_seconds: 2
+  ltp_max_age_seconds: 5
+
+engine:
+  lock_check_interval_seconds: 1
+  heartbeat_interval_seconds: 60
+  event_queue_max: 10000
+  shutdown_timeout_seconds: 10
+
+market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/P1-07
+  bar_close_delay_seconds: 2
+  reset_alert_count: 3        # cumulative-volume resets per instrument-day before an alert event
+  jump_exclude_pct: 10        # historical bar moving more than this from the previous close is EXCLUDED
+  volume_tolerance_pct: 5     # live vs broker candle volume, per bar
+  no_history_flag_pct: 5      # completeness: flag when F&O members with no history exceed this share
+  hist_start: "2023-01-01"
+  data_dir: var/data
+
+logging:
+  level: INFO
+  json_format: true
