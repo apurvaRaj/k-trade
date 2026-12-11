@@ -12,6 +12,9 @@ holdout) is built and tested on synthetic data; see [docs/backtest.md](docs/back
 There is still no path that can place an order: the broker code reads market data only. See
 [docs/marketdata.md](docs/marketdata.md) for the market-data jobs.
 
+New contributors and Claude sessions: start with [CLAUDE.md](CLAUDE.md) and
+[docs/HANDOVER.md](docs/HANDOVER.md).
+
 ## Quick start
 
 Needs Python 3.12, [uv](https://docs.astral.sh/uv/) and PostgreSQL 16 (local or Docker).
