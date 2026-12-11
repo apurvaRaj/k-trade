@@ -1,14 +1,14 @@
 # Implementation checklist
 
-Updated with each pull request. Milestones from architecture v2.1 section 10 as amended by
+Updated with each pull request. Current status and next steps: [../HANDOVER.md](../HANDOVER.md). Milestones from architecture v2.1 section 10 as amended by
 the addendum.
 
 | Milestone | Status | Notes |
 |---|---|---|
-| M0 Research spec and freeze | In progress (separate thread) | No backtest code before sign-off |
-| M1 Foundation | In review | See below |
-| M2 Market data | Not started | |
-| M3 Research and backtest | Engine in review; real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
+| M0 Research spec and freeze | Done: v1.0 frozen, signed off 7 Dec 2026 | [../research/m0-research-spec.md](../research/m0-research-spec.md) |
+| M1 Foundation | Done: merged 7 Dec 2026, CI green | See below |
+| M2 Market data | Built and merged; real-data gate waits for Kite keys | See [../marketdata.md](../marketdata.md) |
+| M3 Research and backtest | Engine merged; compliance loaders in review (PR #7); real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
 | M4 Trading engine (paper) | Not started | |
 | M5 Production readiness | Not started | Includes Zerodha written confirmations |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |
@@ -33,7 +33,7 @@ down cleanly.
 - [x] Docker Compose for development
 - [x] ADRs 0001 to 0015
 - [x] Requirements traceability matrix and its CI check
-- [ ] CI green on GitHub (confirmed on the pull request)
+- [x] CI green on GitHub (confirmed on the pull request)
 
 ## Carried forward
 
