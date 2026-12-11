@@ -27,7 +27,7 @@ A `planned` row may already have early tests (for example schema constraints); t
 | FR-02 | Daily tradable universe snapshot; point-in-time F&O membership | marketdata.fo_membership, marketdata.symbol_changes (M2), universe (M4) | No overlapping membership periods per token and per symbol (exclusion constraints); a day without bhavcopy evidence is never a member day; renames resolve to one company (ADR-0017) | Membership overlap (schema); bhavcopy parsing and periods (M2); universe rules (M4) | M2, M4 | planned |
 | FR-03 | Ticks to validated 1-minute bars | marketdata.bars, marketdata.live, broker.kite | Volumes never negative; bar immutable after close; sum(volume + unattributed) conserves cumulative volume | `tests/unit/marketdata/test_bars.py` (five P1-02 cases plus property test), `test_live_feed.py` | M2 | tested |
 | FR-04 | Historical 1-minute candles | marketdata.historical, broker.kite | Idempotent upsert by source; monthly partitions; download date per instrument and re-pull after a later split or bonus (ADR-0016) | Candle partition (schema); `tests/contract/test_market_data_contract.py`; ingestion and backfill in `tests/integration/test_marketdata_db.py` | M2 | tested |
-| FR-05 | Versioned, deterministic strategies on closed bars | strategy | Closed bars only; no broker or database imports (import-linter) | Golden backtests | M3 | planned |
+| FR-05 | Versioned, deterministic strategies on closed bars | strategy | Closed bars only; no broker or database imports (import-linter) | Golden backtests `tests/unit/backtest/test_golden.py`; rules in `test_orb.py`, `test_vwap.py` | M3 | tested |
 | FR-06 | Pre-trade risk validation before any order exists | risk | Exposure includes working and UNKNOWN orders | Many signals on one bar | M4 | planned |
 | FR-07 | Position sizing from risk, stop distance, exposure | risk | Exposure at or under the cap | Many signals on one bar | M4 | planned |
 | FR-08 | Limit entries; one protective stop per position; partial fills | oms, broker | One exit-side order per position | Partial fill then cancel then late fill | M4 | planned |
@@ -38,9 +38,9 @@ A `planned` row may already have early tests (for example schema constraints); t
 | FR-13 | Automatic breakers halt entries | risk | Breaker trip is an event; entries blocked | Each breaker fired in a scenario | M4 | planned |
 | FR-14 | Alerts for fills, breakers, errors, login, end of day | alerts | Alert row commits with its cause (outbox) | Outbox retry; alert sent after commit only | M4 | planned |
 | FR-15 | Append-only audit trail | persistence | No UPDATE or DELETE on event tables (trigger and grants) | Append-only and role tests (schema, M1); order state rebuilt from events | M4 | planned |
-| FR-16 | Same code in backtest, paper and live | engine, strategy, backtest | Clock and broker injected | Golden backtests; replay of consumed bars | M3, M6 | planned |
+| FR-16 | Same code in backtest, paper and live | engine, strategy, backtest | Clock and broker injected | Golden backtests (M3, `tests/unit/backtest/test_golden.py`); replay of consumed bars (M6) | M3, M6 | planned |
 | FR-17 | Daily ledger and venture ledger; Rs 25,000 stop latches | risk, persistence | Latch row; code ceiling Rs 25,000 | Venture stop survives restart | M4 | planned |
-| FR-18 | Reproducible research runs | backtest | Holdout spent once per strategy family; config versions immutable | Holdout uniqueness (schema, M1); bootstrap and holdout tests | M3 | planned |
+| FR-18 | Reproducible research runs | backtest | Holdout spent once per strategy family; config versions immutable | Holdout uniqueness (schema, M1); `tests/integration/test_backtest_db.py` (second holdout refused, run records); research pipeline in `test_golden.py` | M3 | tested |
 
 ## Non-functional requirements
 
@@ -55,7 +55,7 @@ A `planned` row may already have early tests (for example schema constraints); t
 | NFR-07 | Secrets never in code, git or logs | settings, observability | Redaction filter on all log output; YAML refuses secret keys | `tests/unit/test_logging.py`, `tests/unit/test_settings.py`; gitleaks CI job | M1 | tested |
 | NFR-08 | Point-in-time recovery, lose at most 5 minutes | deploy | WAL archiving, nightly base backup | Weekly restore test | M5 | planned |
 | NFR-09 | One correlation id from bar to fill | observability, engine | Every log line and event carries it | Trace one trade end to end | M4 | planned |
-| NFR-10 | Determinism: pure strategy and risk, injected clock | clock, strategy, risk | No wall clock outside `algot.clock` | Golden backtests | M3 | planned |
+| NFR-10 | Determinism: pure strategy and risk, injected clock | clock, strategy, risk | No wall clock outside `algot.clock` | Golden backtests (`tests/unit/backtest/test_golden.py`: identical trade-list hashes) | M3 | tested |
 | NFR-11 | Compliance: under 10 orders/s, static IP, no market orders | broker, persistence, (process) | MARKET and SL-M not representable (schema check) | Market-order rejection (schema, M1); signed checklist | M4, M5 | planned |
 | NFR-12 | Typed Python, 90% coverage on core, ADRs | (repo) | mypy strict, ruff, import-linter, coverage gate | CI job `checks` and `tests` | M1 | ci |
 | NFR-13 | Running costs under about Rs 3,000 a month | persistence, (process) | Running costs count toward the venture stop | Monthly review | M5 | planned |
@@ -77,7 +77,7 @@ A `planned` row may already have early tests (for example schema constraints); t
 | A-DAY-END | Day-end escalation | calendar, oms | Position open at 15:15 alerts and blocks next session | Open position at 15:15 | M4 | planned |
 | A-DATA-PROVENANCE | Data provenance | marketdata, backtest | Live bars never overwritten; corrections logged before update; every bar points to its ingestion event; data hash on every run | M2: live insert-only, correction log, `candle_data_hash` (`tests/integration/test_marketdata_db.py`); M3: golden backtest includes data hash | M2, M3 | planned |
 | A-COMPLETENESS | Data completeness categories | marketdata.completeness | Unresolved minutes stay in the denominator; no-trade only with live evidence | `tests/unit/marketdata/test_classification.py`; report in `tests/integration/test_marketdata_db.py` | M2 | tested |
-| A-FILTER-EVIDENCE | Historical filter evidence | backtest, universe | Instrument-day without F&O evidence excluded | Verified and estimated labels in report | M3 | planned |
-| A-STATISTICS | Statistical method | backtest | Pigeonhole bootstrap lower bound; holdout once per family | Hand-computed bootstrap case; second holdout refused | M3 | planned |
+| A-FILTER-EVIDENCE | Historical filter evidence | backtest, universe | Instrument-day without F&O evidence excluded; gate counts verified-label trades only | `tests/unit/backtest/test_universe.py`, `test_acceptance.py` (ban, ASM and band loaders still to come) | M3 | tested |
+| A-STATISTICS | Statistical method | backtest | Pigeonhole bootstrap lower bound; holdout once per family | Hand-computed bootstrap case (`tests/unit/backtest/test_stats.py`); second holdout refused (`tests/integration/test_backtest_db.py`) | M3 | tested |
 | A-BROKER-TEST-ISOLATION | Broker test orders isolated | cli, oms, persistence | Tag prefix S or T matches run mode (trigger) | Tag-mode trigger (schema, M1); window refuses non-flat account | M6 | planned |
 | A-COMPLIANCE | Compliance evidence | (process) | Signed checklist from primary sources, incl. NSE Circular 58/2026 | Not automated | M5 | manual |

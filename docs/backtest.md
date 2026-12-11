@@ -1,0 +1,119 @@
+# Research backtests (M3)
+
+What M3 built, how it maps to the frozen M0 research spec v1.0, the choices made where the
+spec leaves room (for Raj to confirm), and what still needs real data. Sources:
+[M0 spec](research/m0-research-spec.md) sections 2 to 10, architecture v2.1 (SimBroker,
+pre-trade checks, FR-05, FR-16, FR-18), addendum v2.1.1 (P0-01, P0-06, P0-09, P0-10),
+ADR-0008, ADR-0016, ADR-0018.
+
+There is no order code here: the backtester simulates fills on bars and never imports the
+broker.
+
+## Components
+
+| Module | Does | Spec |
+|---|---|---|
+| `domain/types.py`, `domain/ticks.py` | Bar, entry proposal, side, evidence label; tick rounding in integer paise | 2 |
+| `strategy/base.py` | `Strategy` protocol, `InstrumentDay` context, frozen common values, session clock | 2, 9.2 |
+| `strategy/orb.py` | ORB per side: opening range, stocks in play, top-20 list, first breakout, three stop types, targets | 4 |
+| `strategy/vwap_pullback.py` | VWAP pullback per side: IDLE, ARMED, TOUCHED state machine, stop, three targets | 5 |
+| `risk/costs.py` | Charge model `zerodha-eq-intraday-2026-12`, buckets A/B/C, scenarios base, stress, short squeeze, double | 6 |
+| `risk/sizing.py` | Quantity formula, cost floor (R >= 3 x round trip), width cap (R <= 0.6 ATR) | 4.5, 7 |
+| `risk/limits.py` | Positions incl. working entries, daily loss cap incl. open MTM and exit costs, 3-loss breaker, 40 orders | 7 |
+| `backtest/universe.py` | Point-in-time daily universe with evidence labels; ATR14d (Wilder); RVOL baselines | 2, 3 |
+| `backtest/simbroker.py` | Pessimistic fills: next bar, open as mid, 10% volume cap, stop-limit gaps, band locks | 8.2 |
+| `backtest/runner.py` | One session at a time: fills, marks, exits, then signals and risk; many parameter sets share one pass over the data | 7, 8.2 |
+| `backtest/walkforward.py` | Window plan, grid runs, neighbourhood-smoothed selection, side decision, holdout parameters | 8.3 to 8.5 |
+| `backtest/bootstrap.py` | Two-way pigeonhole bootstrap (gate), 5-day moving block (sensitivity) | 10 A3 |
+| `backtest/acceptance.py` | A1 to A10 with pass, fail, pending | 10 |
+| `backtest/report.py` | Trade CSV (canonical, hashed), report JSON and Markdown with every reported breakdown | 10 |
+| `backtest/research.py` | The pipeline: walk-forward, stress and reported scenarios, no-index-filter diagnostic, Nifty 500 benchmark, robustness, gate, report; the one-shot holdout | 8, 10 |
+| `backtest/db.py` | Dataset from PostgreSQL: `kite_hist` bars adjusted on read (ADR-0016), daily bars aggregated, evidence | 8.1 |
+| `backtest/store.py` | `runs` rows, config versions, holdout spent once per family (ADR-0018) | 8.5 |
+| `backtest/synthetic.py` | Deterministic generated market for tests, golden runs and demos | |
+| `backtest/cli.py` | `algot backtest run / research / holdout` | |
+
+Strategies and risk import neither the broker nor the database (import-linter); the M4
+engine will drive the same classes with live bars.
+
+## Simulation order within one bar
+
+For each minute: auto square-off from 15:25; fills of working entries, stops and pending
+exits on this bar; mark-to-market; exit decisions on the bar's close (target, time, 15:10
+flatten, unfilled triggered stop to the exit ladder); then strategy signals on the close,
+sizing, risk checks and new entry orders that act from the next bar.
+
+## Choices where the spec leaves room (please confirm or correct)
+
+1. **ORB top-20 list per side configuration.** The list is built at the end of that side's
+   opening range (its N) from instruments with RVOL_OR >= its k, both directions, top 20 by
+   RVOL; the side then trades those whose opening range points its way. With the same N and k
+   on both sides this is exactly the spec's single list; it keeps long and short runs
+   independent when walk-forward picks different N or k per side.
+2. **ORB first breakout only.** Only the first bar that closes beyond the range is
+   evaluated. If the index, band or short-eligibility filter fails on that bar, there is no
+   ORB trade in that name that day.
+3. **RVOL "complete" session:** no bar with an unusable flag and at least 95% of the 375
+   minutes present. Kite omits minutes without trades, so a missing minute counts as zero
+   volume rather than voiding the session.
+4. **Entry trade-through on later bars only.** The execution bar fills only at its open (plus
+   costs) inside the limit; "fills at the limit if a later bar trades through it" is applied
+   to the second bar of the TTL, literally.
+5. **Stop live on the entry bar.** The protective stop can trigger on the same bar the entry
+   filled (pessimistic: the bar's low may come after the open).
+6. **Round-trip estimate costs the exit as a stop** (the loser's exit), for the cost floor
+   and the cost-per-share in the quantity formula: 0.22% / 0.33% / 0.52% by bucket.
+7. **Stress scenarios change fills and charges, not decisions.** Sizing and the cost floor
+   use the base model, as the engine would.
+8. **Neighbourhood smoothing** uses neighbours one grid step away along numeric tunables
+   only (ORB: N, k; VWAP: beta, k_v, m) and only neighbours with >= 60 training trades.
+   Stop type and target have no order, so no neighbours. Ties go to the combination closest
+   to the defaults.
+9. **Bootstrap lower bound** is the 2.5th percentile (lower end of the 95% percentile
+   interval), the stricter reading.
+10. **VWAP**: "in play" is checked when arming and again at the trigger; a touch whose 5-bar
+    trigger window expires returns to ARMED; a trigger outside 10:00 to 14:00 is skipped but
+    does not end the day; any other filter failure at a trigger ends the instrument's day.
+11. **Partially filled triggered stop:** the remainder goes to the exit ladder on the next
+    bar, priced from that bar's open with stop slippage.
+12. **Exit ladder inside one minute:** its widest step is reached in 20 s, so a converted
+    stop fills at the next bar's open less half-spread and stop slippage, and a target,
+    time or flatten exit at the open less half-spread and marketable slippage.
+13. **Band lock** is a bar with high = low at a band; no fills on it. Without band files the
+    band is the dynamic +-10% of the previous close (labelled estimated).
+14. **Expiry-day split** uses the rule: last Thursday, last Tuesday from September 2025,
+    moved to the previous session on a holiday.
+15. **A1 is pending** (not failed) while walk-forward trades are below 300 and the holdout
+    has not run.
+
+## Commands
+
+```
+algot backtest run      --env backtest --family orb --side long --params n=15,k=2 --from 2024-01-01 --to 2024-06-30
+algot backtest research --env backtest --family orb --completeness var/data/completeness.md
+algot backtest holdout  --env backtest --family orb --report var/research/<run>/report.json --confirm-holdout
+```
+
+`--synthetic` uses the generated market instead of the database (`--no-record` then skips
+the `runs` row). `research` needs `research.data_start` and `research.d_end` in
+`config/backtest.yaml`; the holdout is the six months to `d_end` and nothing but
+`holdout` reads it. Outputs go to `var/research/<run id>/`.
+
+## What needs real data (Raj)
+
+1. Kite keys and the M2 backfill: at least 2.5 years of `kite_hist` minute candles for the
+   F&O universe and Nifty 50 (28 months of pre-holdout data is the minimum for 8 two-month
+   windows; 36 for three-month windows), then the completeness report.
+2. Fix `research.data_start` and `research.d_end` in `config/backtest.yaml` when M3 starts
+   (spec 8.1) and record them.
+3. Historical F&O ban lists, ASM/GSM lists and price-band files. Until they are loaded those
+   labels are estimated, and acceptance counts only trades whose labels are all verified
+   except spread and MIS, so **no trade counts towards the gate yet**. Loaders for these NSE
+   archives are the next M3 piece; NSE often blocks cloud addresses, so the downloads may
+   have to run on Raj's machine or the VPS.
+4. Nifty 500 point-in-time membership (`index_membership`) for the benchmark.
+5. The VPS monthly bill (`research.vps_monthly_inr`) for gate A10.
+6. Runtime: measured on synthetic data at about 1 ms (ORB) and 2 ms (VWAP) per
+   instrument-day per parameter set. For about 180 F&O names over two years that is roughly
+   2 hours (ORB) and 6 hours (VWAP) for the full grid, plus reruns; run it on the VPS or a
+   local machine, not in CI.

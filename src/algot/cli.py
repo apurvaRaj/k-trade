@@ -4,6 +4,9 @@ M1 commands:
   algot config validate --env paper      validate config, print its hash
   algot engine --env paper               run the engine skeleton until SIGTERM
 
+M3 commands (research backtests; see docs/backtest.md):
+  algot backtest <run|research|holdout> --env backtest --family <orb|vwap> [...]
+
 M2 commands (market data; see docs/marketdata.md):
   algot data <calendar-sync|instruments-sync|backfill|fo-membership|corporate-actions|
               halts|record|eod|completeness> --env paper [...]
@@ -17,6 +20,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from algot.backtest import cli as backtest_cli
 from algot.engine.app import ExitCode, run_engine
 from algot.marketdata import cli as data_cli
 from algot.observability import configure_logging
@@ -44,6 +48,7 @@ def _parser() -> argparse.ArgumentParser:
 
     common(sub.add_parser("engine", help="run the trading engine"))
     data_cli.add_parser(sub, common)
+    backtest_cli.add_parser(sub, common)
     return parser
 
 
@@ -69,6 +74,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         json_format=log_cfg.json_format,
         secrets=settings.secrets.values(),
     )
+    if args.command == "backtest":
+        try:
+            return backtest_cli.run(args, settings)
+        except ConfigError as exc:
+            print(f"config error: {exc}", file=sys.stderr)
+            return int(ExitCode.CONFIG_ERROR)
     try:
         settings.require_database_url()
     except ConfigError as exc:

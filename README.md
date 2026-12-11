@@ -6,8 +6,10 @@ short MIS, unattended in market hours, with deterministic risk controls. Rs 1 la
 risk or order path.
 
 Current milestone: **M1 Foundation** passed; **M2 Market data** is built and waits for its
-real-data gate (Kite credentials). There is no strategy or backtest code yet, and no path that
-can place an order: the broker code reads market data only. See
+real-data gate (Kite credentials). **M3 Research backtests** (ORB and VWAP pullback under the
+frozen M0 spec, pessimistic SimBroker, walk-forward, bootstrap, acceptance gate, one-shot
+holdout) is built and tested on synthetic data; see [docs/backtest.md](docs/backtest.md).
+There is still no path that can place an order: the broker code reads market data only. See
 [docs/marketdata.md](docs/marketdata.md) for the market-data jobs.
 
 ## Quick start
@@ -47,13 +49,13 @@ secret-like keys in YAML and the log filter redacts secrets. Live mode also need
 ## Layout
 
 ```
-src/algot/        clock, settings, observability, persistence, engine, cli
-                  (domain, strategy, risk, oms, broker: placeholders for later milestones)
+src/algot/        clock, settings, observability, persistence, engine, cli, marketdata (M2),
+                  domain, strategy, risk, backtest (M3); oms is a placeholder for M4
 migrations/       Alembic, forward-only in production
 config/           YAML config, no secrets
 tests/            unit/ and integration/ (real PostgreSQL)
 docs/architecture architecture index, traceability matrix, checklist
-docs/adr/         decision records 0001-0015
+docs/adr/         decision records 0001-0018
 docs/research/    research spec (M0)
 deploy/           Dockerfile, docker-compose.yml
 scripts/          dev and CI helpers

@@ -1,0 +1,107 @@
+"""Strategy families as the research pipeline sees them: grid, defaults, neighbours, factories."""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, fields, replace
+from typing import Any
+
+from algot.domain.types import Side
+from algot.strategy.base import Strategy
+from algot.strategy.orb import ORB_DEFAULTS, ORB_GRID, OrbParams, OrbStrategy
+from algot.strategy.vwap_pullback import (
+    VWAP_DEFAULTS,
+    VWAP_GRID,
+    VwapParams,
+    VwapPullbackStrategy,
+)
+
+Params = OrbParams | VwapParams
+
+
+@dataclass(frozen=True)
+class Family:
+    name: str
+    grid: Mapping[str, tuple[Any, ...]]
+    defaults: Params
+    numeric: tuple[str, ...]  # tunables moved +-20% in the robustness test (spec 9.1)
+    make: Callable[[Side, Any], Strategy]
+
+    def combos(self) -> list[Params]:
+        names = list(self.grid)
+        out: list[Params] = []
+        for values in itertools.product(*(self.grid[n] for n in names)):
+            out.append(replace(self.defaults, **dict(zip(names, values, strict=True))))
+        return out
+
+    def grid_position(self, p: Params) -> tuple[int, ...] | None:
+        pos: list[int] = []
+        for n, values in self.grid.items():
+            v = getattr(p, n)
+            if v not in values:
+                return None
+            pos.append(values.index(v))
+        return tuple(pos)
+
+    def neighbours(self, p: Params) -> list[Params]:
+        """Combinations one step away along one numeric tunable (spec 8.3 smoothing).
+
+        Categorical tunables (stop type, target) have no order, so they have no neighbours.
+        """
+        out: list[Params] = []
+        for n in self.numeric:
+            values = self.grid[n]
+            i = values.index(getattr(p, n))
+            for j in (i - 1, i + 1):
+                if 0 <= j < len(values):
+                    out.append(replace(p, **{n: values[j]}))
+        return out
+
+    def distance_from_default(self, p: Params) -> int:
+        return sum(1 for f in fields(p) if getattr(p, f.name) != getattr(self.defaults, f.name))
+
+    def robustness_variants(self, p: Params) -> list[tuple[str, Params]]:
+        """Each numeric tunable moved 20% either way, one at a time (off-grid allowed)."""
+        out: list[tuple[str, Params]] = []
+        for n in self.numeric:
+            v = getattr(p, n)
+            for mult, tag in ((0.8, "-20%"), (1.2, "+20%")):
+                nv: Any = round(v * mult) if isinstance(v, int) else round(v * mult, 6)
+                if isinstance(v, int) and n == "m":
+                    nv = min(nv, 30)
+                out.append((f"{n} {tag} ({v}->{nv})", replace(p, **{n: nv})))
+        return out
+
+    def factory(self, side: Side, p: Params) -> Callable[[], Sequence[Strategy]]:
+        return lambda: [self.make(side, p)]
+
+
+ORB = Family("orb", ORB_GRID, ORB_DEFAULTS, ("n", "k"), OrbStrategy)
+VWAP = Family("vwap", VWAP_GRID, VWAP_DEFAULTS, ("beta", "k_v", "m"), VwapPullbackStrategy)
+FAMILIES = {f.name: f for f in (ORB, VWAP)}
+
+
+def parse_params(family: Family, text: str) -> Params:
+    """``n=15,k=2,stop=or_mid`` -> params (unspecified values keep the defaults)."""
+    p = family.defaults
+    if not text:
+        return p
+    for part in text.split(","):
+        k, _, v = part.partition("=")
+        k = k.strip()
+        cur = getattr(p, k)
+        val: Any
+        if isinstance(cur, bool):
+            val = v.strip().lower() in ("1", "true", "yes")
+        elif isinstance(cur, int):
+            val = int(v)
+        elif isinstance(cur, float):
+            val = float(v)
+        else:
+            val = v.strip()
+        p = replace(p, **{k: val})
+    return p
+
+
+__all__ = ["FAMILIES", "ORB", "VWAP", "Family", "Params", "parse_params"]
