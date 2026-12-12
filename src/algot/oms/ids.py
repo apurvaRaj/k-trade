@@ -28,11 +28,20 @@ def _tag(prefix: str, key: str) -> str:
 
 
 def entry_tag(
-    *, strategy_version: str, instrument_token: int, signal_ts: datetime, prefix: str = "S"
+    *,
+    strategy_version: str,
+    instrument_token: int,
+    signal_ts: datetime,
+    prefix: str = "S",
+    salt: str = "",
 ) -> str:
+    """``salt`` is empty for paper and live, so a restart finds the same order. A replay
+    passes its run id, so replays of the same day never collide with each other."""
     if signal_ts.tzinfo is None:
         raise ValueError("signal_ts must be timezone-aware")
     key = f"entry|{strategy_version}|{instrument_token}|{signal_ts.isoformat()}|ENTRY"
+    if salt:
+        key += f"|{salt}"
     return _tag(prefix, key)
 
 

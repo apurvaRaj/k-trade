@@ -98,12 +98,10 @@ def test_notional_and_qty_rejections(settings: Settings) -> None:
         ).reason
         == "qty_zero"
     )
-    assert (
-        pretrade_check(
-            qty=40, limit_price=Decimal(1000), limits=lim, exposure=EMPTY, flags=EngineFlags()
-        ).reason
-        == "position_notional"
-    )
+    # the per-position cap is sizing's (at the reference price), not pre-trade's
+    assert pretrade_check(
+        qty=40, limit_price=Decimal(1000), limits=lim, exposure=EMPTY, flags=EngineFlags()
+    ).approved
 
 
 @pytest.mark.req("A-HARD-CEILINGS")
