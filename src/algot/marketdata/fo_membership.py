@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import csv
 import io
+import time
 import zipfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
@@ -35,6 +36,9 @@ from algot.persistence.models import FoMembership
 SOURCE = "nse_fo_bhavcopy"
 UDIFF_START = date(2024, 7, 8)
 ARCHIVE_ROOT = "https://nsearchives.nseindia.com"
+# Pause between archive requests. Unpaced, NSE answered 403 after about 490 requests
+# (first real run, Dec 2026); 1.5 s keeps a 2.5-year download to about 15 minutes.
+DOWNLOAD_DELAY_S = 1.5
 
 
 class BhavcopyError(Exception):
@@ -190,28 +194,59 @@ def bhavcopy_url(d: date) -> str:
     return f"{ARCHIVE_ROOT}/content/historical/DERIVATIVES/{d:%Y}/{mon}/{name}"
 
 
+@dataclass(frozen=True, slots=True)
+class DownloadResult:
+    """What a download run did. ``stopped`` is set when NSE refused or failed a request; the
+    files already saved are kept, and a rerun skips them and resumes from ``stopped_on``."""
+
+    downloaded: int
+    missing: list[date]
+    stopped: str | None = None
+    stopped_on: date | None = None
+
+
 def download_bhavcopies(
-    days: Iterable[date], dest: Path, *, client: httpx.Client | None = None
-) -> list[date]:
-    """Download missing bhavcopies into ``dest``. Returns the days NSE had no file for."""
+    days: Iterable[date],
+    dest: Path,
+    *,
+    client: httpx.Client | None = None,
+    delay: float = DOWNLOAD_DELAY_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> DownloadResult:
+    """Download missing bhavcopies into ``dest``, ``delay`` seconds apart.
+
+    NSE's archive answers 403 after a few hundred quick requests, so requests are paced, and
+    the first refusal (or any other HTTP or network error) ends the run without raising:
+    the result reports how far it got.
+    """
     dest.mkdir(parents=True, exist_ok=True)
     own = client is None
     http = client or httpx.Client(
         timeout=30, headers={"User-Agent": "Mozilla/5.0", "Accept": "*/*"}, follow_redirects=True
     )
     missing: list[date] = []
+    downloaded = 0
+    requested = False
     try:
         for d in days:
             target = dest / f"fo_{d:%Y%m%d}.zip"
             if target.exists():
                 continue
-            resp = http.get(bhavcopy_url(d))
+            if requested and delay > 0:
+                sleep(delay)
+            requested = True
+            try:
+                resp = http.get(bhavcopy_url(d))
+            except httpx.HTTPError as exc:
+                return DownloadResult(downloaded, missing, f"{type(exc).__name__}: {exc}", d)
             if resp.status_code == 404:
                 missing.append(d)
                 continue
-            resp.raise_for_status()
+            if resp.status_code != 200:
+                return DownloadResult(downloaded, missing, f"HTTP {resp.status_code}", d)
             target.write_bytes(resp.content)
+            downloaded += 1
     finally:
         if own:
             http.close()
-    return missing
+    return DownloadResult(downloaded, missing)

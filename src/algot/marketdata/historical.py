@@ -40,9 +40,6 @@ from algot.persistence.models import Candle1m, CorporateAction, HistDownload, ta
 
 SOURCE = "kite_hist"
 CHUNK_DAYS = 55  # under Kite's 60-day limit for minute candles
-# PostgreSQL accepts at most 65,535 bind parameters per statement and a candle row uses 13,
-# so one 55-day response (about 14,000 bars) has to be written in several statements.
-INSERT_BATCH_ROWS = 2_000
 
 
 def ensure_partitions(conn: Connection, start: date, end: date) -> list[str]:
@@ -114,6 +111,35 @@ def _values(c: Candle, flags: BarFlag) -> tuple[Decimal, Decimal, Decimal, Decim
 
 def _jsonable(v: tuple[Any, ...]) -> list[Any]:
     return [str(x) if isinstance(x, Decimal) else x for x in v]
+
+
+def _candle_upsert() -> Any:
+    stmt = insert(table_of(Candle1m))
+    return stmt.on_conflict_do_update(
+        index_elements=["instrument_token", "source", "ts"],
+        set_={
+            k: stmt.excluded[k]
+            for k in (
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "quality_flags",
+                "incomplete_reason",
+                "ingested_at",
+                "ingest_event_id",
+            )
+        },
+    )
+
+
+# One single-row upsert run with executemany. Profiled on a 2.5-year backfill (244,500 bars):
+# a multi-row VALUES insert spent about 75% of the job's CPU building and converting the SQL
+# text (SQLAlchemy compile, psycopg placeholder parsing), not in PostgreSQL. A statement
+# compiled once and sent with psycopg's pipelined executemany avoids that and has no
+# 65,535-parameter limit per statement.
+_UPSERT_CANDLE = _candle_upsert()
 
 
 def ingest_response(
@@ -240,27 +266,7 @@ def ingest_response(
             }
             for c, flags in new_rows
         ]
-        for i in range(0, len(rows), INSERT_BATCH_ROWS):  # all in the caller's transaction
-            stmt = insert(t).values(rows[i : i + INSERT_BATCH_ROWS])
-            conn.execute(
-                stmt.on_conflict_do_update(
-                    index_elements=["instrument_token", "source", "ts"],
-                    set_={
-                        k: stmt.excluded[k]
-                        for k in (
-                            "open",
-                            "high",
-                            "low",
-                            "close",
-                            "volume",
-                            "quality_flags",
-                            "incomplete_reason",
-                            "ingested_at",
-                            "ingest_event_id",
-                        )
-                    },
-                )
-            )
+        conn.execute(_UPSERT_CANDLE, rows)  # executemany: one statement, compiled once
     return res
 
 

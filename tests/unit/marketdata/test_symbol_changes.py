@@ -32,6 +32,17 @@ def test_parses_with_and_without_header() -> None:
     assert parse_symbol_change_csv("") == []
 
 
+def test_parses_live_nse_header() -> None:
+    # Header of nsearchives symbolchange.csv as served in Dec 2026.
+    live = (
+        "NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n"
+        "Zomato Limited,ZOMATO,ETERNAL,09-APR-2025\n"
+    )
+    assert parse_symbol_change_csv(live) == [
+        Change("ZOMATO", "ETERNAL", date(2025, 4, 9), "Zomato Limited")
+    ]
+
+
 def test_bad_rows_are_refused() -> None:
     with pytest.raises(SymbolChangeError, match="short row"):
         parse_symbol_change_csv("A,B\n")
