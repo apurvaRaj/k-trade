@@ -201,7 +201,7 @@ class TradingSession:
         for s in self.strategies:
             s.start_day(self.plan.day, ctx)
         with self.db.begin() as conn:
-            if _previous_day_blocked(conn, self.plan.day):
+            if _previous_day_blocked(conn, self.plan.day, self.run_mode):
                 self._blocked_reason = "previous_day_unresolved"
             record_event(
                 conn,
@@ -445,6 +445,7 @@ class TradingSession:
     def _escalate(self) -> None:
         payload = {
             "day": self.plan.day.isoformat(),
+            "mode": self.run_mode,
             "positions": [str(pid) for pid in self.open],
         }
         with self.db.begin() as conn:
@@ -492,8 +493,7 @@ class TradingSession:
 
     def _flags(self) -> EngineFlags:
         stale = self.last_tick_at is None or (
-            self.now() - self.last_tick_at
-            > timedelta(seconds=self.cfg.risk.data_stale_seconds)
+            self.now() - self.last_tick_at > timedelta(seconds=self.cfg.risk.data_stale_seconds)
         )
         with self.db.begin() as conn:
             latched = store.venture_latched(conn, self.run_mode)
@@ -501,6 +501,8 @@ class TradingSession:
         return EngineFlags(venture_latched=latched, data_stale=stale, breakers=breakers)
 
     def _ledger(self, conn: Any) -> None:
+        if self.run_mode not in ("paper", "live"):
+            return  # replays are backtest-mode runs: no ledger
         day_start = datetime.combine(self.plan.day, time(0), tzinfo=IST)
         store.upsert_daily_ledger(
             conn,
@@ -512,6 +514,8 @@ class TradingSession:
         )
 
     def _check_venture(self, conn: Any) -> None:
+        if self.run_mode not in ("paper", "live"):
+            return  # replays never latch the paper or live venture stop
         if store.venture_latched(conn, self.run_mode):
             return
         loss = venture_loss(
@@ -529,12 +533,17 @@ class TradingSession:
             )
 
 
-def _previous_day_blocked(conn: Any, day: date) -> bool:
-    """A NEXT_SESSION_BLOCKED event from an earlier day with no later UNBLOCKED event."""
+def _previous_day_blocked(conn: Any, day: date, mode: str) -> bool:
+    """A NEXT_SESSION_BLOCKED event of this mode from an earlier day, with no later
+    NEXT_SESSION_UNBLOCKED event of this mode (written by the operator's clear command, M4c)."""
     events = table_of(Event)
     last_block = conn.execute(
         select(func.max(events.c.id)).where(
-            and_(events.c.type == BLOCK_EVENT, events.c.payload["day"].astext < day.isoformat())
+            and_(
+                events.c.type == BLOCK_EVENT,
+                events.c.payload["mode"].astext == mode,
+                events.c.payload["day"].astext < day.isoformat(),
+            )
         )
     ).scalar_one()
     if last_block is None:
@@ -542,7 +551,13 @@ def _previous_day_blocked(conn: Any, day: date) -> bool:
     cleared = conn.execute(
         select(func.count())
         .select_from(events)
-        .where(and_(events.c.type == UNBLOCK_EVENT, events.c.id > last_block))
+        .where(
+            and_(
+                events.c.type == UNBLOCK_EVENT,
+                events.c.payload["mode"].astext == mode,
+                events.c.id > last_block,
+            )
+        )
     ).scalar_one()
     return int(cleared) == 0
 

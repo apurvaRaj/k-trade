@@ -4,9 +4,9 @@ M4 is built in three pull requests (plan approved by Raj on 12 Dec 2026):
 
 | Part | Content | Status |
 |---|---|---|
-| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0021/0022 | This PR |
-| M4b | Engine loop: ticks -> bars -> strategies -> risk -> OMS; time exits, flatten, day-end escalation; replay and synthetic price sources | Next |
-| M4c | Breakers, kill switch via `commands` and CLI, alerts outbox, reconciliation (start-up, every minute, end of day), rate limiter, remaining M4 traceability rows | After M4b |
+| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0021/0022 | PR #22 |
+| M4b | Trading session: ticks -> bars -> strategies -> risk -> OMS; target, time and flatten exits with the exit ladder; day-end escalation; session close from the calendar; replay of synthetic or recorded prices (`algot paper replay`) | This PR |
+| M4c | Live feed in `algot engine --env paper` (scheduled daily session), breakers, kill switch via `commands` and CLI, alerts sender, reconciliation (start-up, every minute, end of day), rate limiter, remaining M4 traceability rows | Next |
 
 **Nothing in M4 can place a real order.** The only `OrderBroker` implementation is the paper
 broker, which has no network code (ADR-0021).
@@ -23,6 +23,33 @@ broker, which has no network code (ADR-0021).
 | `oms/store.py` | Order intent before the broker call, transitions with an order event and optimistic locking, executions once per trade id, exposure, venture latch, daily ledger |
 | `oms/manager.py` | `OrderManager`: open an entry, resize and move the stop, exit by modifying the stop, flatten, sync with the broker |
 | `risk/pretrade.py` | Runtime pre-trade check: venture latch, UNKNOWN orders, reconciliation, foreign positions, stale data, breakers, daily loss, losing streak, positions, orders per day, order, position and gross notional; hard ceilings re-checked |
+
+## Trading session (M4b)
+
+`engine/session.py` runs one day. Per closed minute it first checks exits on the bar close
+(flatten from 15:10, the strategy's time exit, a target closed beyond), as the backtester
+does, then asks the strategies for entries. Each proposal is recorded as a signal and a risk
+decision, approved or not: one per family and instrument per day, inside the entry window
+(09:20 to 14:45), sized by spec 4.5, then the runtime pre-trade check.
+
+Exits use the exit ladder (addendum P0-01): a marketable limit at 0.25% through the last
+price, stepping to 0.5%, 1% and 2% every 5 seconds, then the circuit band. From 15:10 every
+position is exited. A position still open at 15:15 writes `DAY_END_OPEN_POSITION`, a
+CRITICAL alert in the outbox and `NEXT_SESSION_BLOCKED`. The next session of that mode then
+refuses entries until an operator clear writes `NEXT_SESSION_UNBLOCKED` (the clear command
+comes in M4c).
+
+`engine/replay.py` drives the session with a simulated clock from synthetic ticks (four per
+bar plus a 09:08 pre-open tick that sets the volume baseline) or from a tick file recorded
+by `algot data record`:
+
+```bash
+uv run algot paper replay --env paper --synthetic --day-index 21          # *_test/*_scratch DB only
+uv run algot paper replay --env paper --recording var/data/ticks/FILE --day 2026-12-14
+```
+
+Replays are `backtest`-mode runs with their run id salted into entry tags. They never touch
+the paper ledger, the paper venture stop or a paper session's identities.
 
 ## Rules the code keeps
 
@@ -44,9 +71,10 @@ broker, which has no network code (ADR-0021).
 
 Kite data shows F&O stocks' continuous session ended at 15:15 from 3 Aug to 4 Dec 2026 and at
 15:30 before and from 7 Dec 2026. Paper trading runs from now on, so the frozen times
-(flatten from 15:10, alert at 15:15) still fit. M4b reads each day's close from the trading
-calendar and refuses to trade a day whose continuous session ends before 15:20, with an
-alert, rather than moving frozen times (that would need spec v1.1).
+(flatten from 15:10, alert at 15:15) still fit. `plan_session` takes the day's F&O close
+from the NSE calendar (`NseCalendar.day(d, "FO")`, PR #21) and refuses a day whose
+continuous session ends before 15:20, rather than moving frozen times (that would need spec
+v1.1).
 
 ## Please confirm
 
@@ -63,3 +91,11 @@ alert, rather than moving frozen times (that would need spec v1.1).
    strategies' band check.
 5. **Telegram and API kill switch in M5**, CLI kill switch in M4c.
 6. **Raw tick recording off in paper** until Zerodha answers on data storage.
+7. **Paper parameters.** Until research picks a parameter set, paper sessions use each
+   family's frozen default parameters.
+8. **Pre-trade per-position cap.** The Rs 33,333 per-position cap is applied by sizing at the
+   reference price (spec 4.5), as in the backtester. Pre-trade checks the Rs 1L order
+   ceiling and 1x gross exposure at the limit price, but does not repeat the per-position cap,
+   because the 0.1% entry chase would push every full-size entry just over it.
+9. **Exit ladder timing.** Steps are 5 s apart, from the last traded price, and end at the
+   circuit band. With no recent price, the exit waits for the next tick.
