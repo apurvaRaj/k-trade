@@ -17,6 +17,7 @@ services:
       - "127.0.0.1:5432:5432"   # loopback only
     volumes:
       - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U algot"]
       interval: 5s
@@ -43,7 +44,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    restart: on-failure
+    restart: unless-stopped
     stop_grace_period: 15s
 
 volumes:
