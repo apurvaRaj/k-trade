@@ -6,7 +6,7 @@ Create Date: 2026-12-12
 
 - orders.modify_count: modifications the broker accepted (or may have accepted) for this
   order. Kite refuses a 26th modification, so the column is capped at 25 in the database;
-  the OMS replaces the order before that (ADR-0021).
+  the OMS replaces the order before that (ADR-0022).
 - uq_orders_one_live_exit_per_position: at most one live exit-side order (stop, flatten,
   emergency exit) per position, enforced by a partial unique index (ADR-0014,
   A-ONE-EXIT-ORDER). An order is live from its intent until the broker reports it terminal

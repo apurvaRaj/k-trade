@@ -90,6 +90,17 @@ All take `--env paper`. Broker access needs `ALGOT_KITE_API_KEY` and `ALGOT_KITE
 (from the day's manual login) in the environment, never in files; `--fixtures DIR` uses
 recorded fixtures instead.
 
+Daily login (ADR-0020), with `ALGOT_KITE_API_KEY` and `ALGOT_KITE_API_SECRET` in the environment:
+
+```
+algot kite login --env paper --token-file /path/to/kite-token.env
+```
+
+Load that file into the environment of the jobs below. The token expires at 6 AM the next day.
+Kite calls are retried after network errors, HTTP 429 and HTTP 5xx (5 retries, 31 s of waiting
+in all). A rejected token is not retried: the job stops and asks for a new login, and `record`
+first saves the bars it already has.
+
 ```
 algot data calendar-sync --env paper
 algot data instruments-sync --env paper
@@ -113,6 +124,48 @@ corporate-actions, backfill, completeness, then the compliance loaders (symbol-c
 come before them so renamed symbols resolve). After each new corporate-actions load, run
 repull-adjusted if it reports stale histories.
 
+## Running the jobs in Docker
+
+`deploy/docker-compose.yml` has a one-off `jobs` service (profile `jobs`, so `up` never starts
+it). It runs the same `algot` commands as above inside the image, as user `algot` (uid 10001).
+It reads three host paths under `ALGOT_HOST_DIR` (default: the repo's git-ignored `var/`; on
+the server, a folder outside the checkout such as `/srv/algot`):
+
+| Host path | In the container | Content |
+|---|---|---|
+| `kite.env` | not mounted; compose reads it | `ALGOT_KITE_API_KEY=` and `ALGOT_KITE_API_SECRET=`. Owner-only (0600). Never in git or chat. |
+| `kite/kite-token.env` | `/app/var/kite/kite-token.env` | the day's `ALGOT_KITE_ACCESS_TOKEN`, written by `kite login` |
+| `data/` | `/app/var/data` | tick recordings, NSE downloads, reports (`market_data.data_dir`) |
+
+One-time setup on the host (the folders must belong to uid 10001, or the jobs cannot write):
+
+```bash
+export ALGOT_HOST_DIR=/srv/algot        # leave unset to use the repo's var/
+sudo install -d -m 0755 "$ALGOT_HOST_DIR"
+sudo install -d -o 10001 -g 10001 -m 0750 "$ALGOT_HOST_DIR/data"
+sudo install -d -o 10001 -g 10001 -m 0700 "$ALGOT_HOST_DIR/kite"
+sudo install -m 0600 /dev/null "$ALGOT_HOST_DIR/kite.env"
+sudoedit "$ALGOT_HOST_DIR/kite.env"     # type the two ALGOT_KITE_* lines yourself
+```
+
+Every day, then the jobs (compose reads `kite-token.env` at the start of each `run`, so a new
+login takes effect on the next command):
+
+```bash
+alias algot-jobs='docker compose -f deploy/docker-compose.yml run --rm jobs'
+docker compose -f deploy/docker-compose.yml up -d postgres
+docker compose -f deploy/docker-compose.yml run --rm engine-migrate
+algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env
+algot-jobs data backfill --env paper --from 2026-11-01 --to 2026-12-04 --symbols RELIANCE,INFY
+algot-jobs data record --env paper --symbols RELIANCE,INFY,...      # in market hours, until the close
+algot-jobs data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
+```
+
+Input files (`--csv`, `--bhav-dir`, `--replay`) must be inside the data folder: copy them to
+`$ALGOT_HOST_DIR/data/inbox/` and pass `/app/var/data/inbox/<file>`. Output paths printed by
+the jobs (`/app/var/data/...`) are under `$ALGOT_HOST_DIR/data/` on the host. The service uses
+the development database password unless `ALGOT_DEV_DB_PASSWORD` is set (M5 replaces this).
+
 ## First real-data run (once Kite credentials exist)
 
 1. Run the commands above for a short window (one month, five instruments) and read the
@@ -127,6 +180,56 @@ repull-adjusted if it reports stale histories.
    (ZOMATO to ETERNAL, April 2025) comes out as one member (ADR-0017).
 5. Run the full backfill (at least 2 years) and the completeness report on the acceptance
    universe; Raj decides on vendor data from the survivorship table.
+
+## Closing auction session (CAS): dated close per stock group
+
+NSE moved the end of continuous trading for cash stocks with derivatives (F&O stocks, the
+closing-auction group) twice in 2026. The first real Kite download shows it: F&O stocks' last
+1-minute bar is 15:14 (360 bars) from 3 Aug to 4 Dec 2026, and 15:29 (375 bars) before that and
+from 7 Dec 2026.
+
+| Period | F&O stocks: continuous trading | Closing auction (CAS) | Other stocks |
+|---|---|---|---|
+| to 31 Jul 2026 | 09:15-15:30 | none | 09:15-15:30 |
+| 3 Aug to 4 Dec 2026 | 09:15-15:15 | 15:15-15:35 | 09:15-15:30 |
+| from 7 Dec 2026 | 09:15-15:30 | 15:30-15:40 | 09:15-15:30 |
+
+Sources: SEBI circular of 16 Jan 2026 (CAS framework); NSE circular NSE/CMTR/73362 of 18 Mar
+2026 (CAS guidelines, as cited by brokers); SEBI circular
+HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 Oct 2026 and NSE's cash-segment circular of 3 Dec
+2026 (revised timings from 7 Dec). Stock F&O contracts trade to 15:40, then 15:45 from 7 Dec.
+
+`nse_calendar.yaml` lists these as `close_rules` (group `FO`, dated, with the auction window).
+`NseCalendar.day(d, "FO")` and `SessionDay.for_group()` give a NORMAL session's hours for the
+group. The completeness report expects F&O members' minutes only to their group close, so the
+auction minutes no longer count as missing; explicit tokens use the FO close on the days
+`fo_membership` lists them. `trading_calendar` in the database still holds the market-wide
+session (unchanged schema); the rules come from the reviewed file. Special and Muhurat sessions
+keep their listed hours: NSE sets their auction offsets separately, and they are not modelled.
+
+### Please confirm (Raj)
+
+1. **M0 spec v1.0 section 3 says "a session is a normal NSE equity session, 09:15 to 15:30".**
+   For the whole research universe (F&O stocks) that was false from 3 Aug to 4 Dec 2026:
+   continuous trading ended 15:15 and the official close came from the auction. Pick one,
+   which makes spec v1.1: (a) define the session per stock from the calendar's close rules,
+   or (b) exclude 3 Aug to 4 Dec 2026 from research and the holdout. Either way the affected
+   backtests re-run. The window would sit inside a six-month holdout ending in late 2026, so
+   this needs deciding before any holdout is spent.
+2. **Daily close used by gap, ATR and the band check** is the CAS price in that window and
+   after 7 Dec (before: VWAP of the last 30 minutes). Kite's daily candle carries the official
+   close. Confirm this is acceptable in v1.1, or name another definition.
+3. **Engine and backtest times inside the window**: time exits (15:00 long, 14:50 short) and
+   the 15:10 flatten are before 15:15, but `flatten_escalate` (15:15) and the hard order window
+   end (15:20) fall in the auction transition, where continuous orders are not accepted. Zerodha's
+   MIS square-off time during that window also needs checking (the spec cites 15:25). From 7 Dec
+   nothing changes, as long as the CAS rules stay as they are now.
+4. **Backtest code still assumes 375 bars and a 15:29 last bar** (`strategy/base.py`
+   `SESSION_BARS`, the prior-close lock check in `backtest/db.py`). For F&O stocks in the window
+   the last bar is 15:14, and RVOL's 95% session-completeness rule passes at 360/375 only by a
+   small margin. Not changed here; it follows the decision in item 1.
+5. **Record the NSE circular number** for the 7 Dec change (3 Dec 2026, cash segment) in
+   `nse_calendar.yaml`; it came from news reports, not the NSE page itself.
 
 ## Open items
 

@@ -20,7 +20,7 @@ from sqlalchemy import Engine, select
 
 from algot.broker.fixtures import FixtureMarketData, RecordedTickFeed
 from algot.broker.kite import KiteDataClient, KiteTickFeed
-from algot.broker.marketdata import MarketDataSource, TickFeed
+from algot.broker.marketdata import AuthError, MarketDataSource, TickFeed
 from algot.clock import IST, WallClock
 from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
@@ -340,9 +340,15 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         svc = LiveBarService(
             builder, engine, now, recorder=recorder, reset_alert_count=md.reset_alert_count
         )
-        asyncio.run(svc.run(feed, tokens, until=session_until(day.close_at(), delay)))
+        rejected: AuthError | None = None
+        try:
+            asyncio.run(svc.run(feed, tokens, until=session_until(day.close_at(), delay)))
+        except AuthError as exc:  # keep what was recorded, then report the login
+            rejected = exc
         summary = svc.finish()
         print(f"record: {summary['bars']} bars, {len(summary['gaps'])} feed gaps")
+        if rejected is not None:
+            raise rejected
         return 0
 
     if cmd == "eod":

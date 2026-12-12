@@ -1,4 +1,4 @@
-"""Broker order interface (M4, ADR-0020).
+"""Broker order interface (M4, ADR-0021).
 
 The OMS talks to a broker only through ``OrderBroker``. M4 ships one implementation,
 ``algot.broker.paper.PaperBroker``, which simulates an exchange from live or replayed ticks

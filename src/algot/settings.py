@@ -30,7 +30,7 @@ HARD_MAX_OPEN_POSITIONS = 5
 HARD_MAX_LEVERAGE = Decimal("1")
 HARD_ORDER_WINDOW_START = time(9, 15)
 HARD_ORDER_WINDOW_END = time(15, 20)
-# Kite accepts at most 25 modifications of one order (ADR-0021); paper enforces the same.
+# Kite accepts at most 25 modifications of one order (ADR-0022); paper enforces the same.
 HARD_MAX_MODIFICATIONS = 25
 
 ENVIRONMENTS = ("backtest", "paper", "live")
@@ -157,7 +157,7 @@ class EngineConfig(_Section):
 
 
 class OmsConfig(_Section):
-    """Order management (M4). The broker modification cap is a hard ceiling (ADR-0021)."""
+    """Order management (M4). The broker modification cap is a hard ceiling (ADR-0022)."""
 
     modify_soft_cap: int = Field(default=20, ge=1)
     broker_call_timeout_seconds: float = Field(default=5, gt=0, le=30)
@@ -174,7 +174,7 @@ class OmsConfig(_Section):
 
 
 class PaperBrokerConfig(_Section):
-    """Paper fills (ADR-0020): pessimistic, from live ticks, never a Kite order endpoint."""
+    """Paper fills (ADR-0021): pessimistic, from live ticks, never a Kite order endpoint."""
 
     slippage_ticks: int = Field(default=1, ge=0)
     volume_cap_pct: Decimal = Field(default=Decimal("10"), gt=0, le=100)

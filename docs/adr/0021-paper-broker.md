@@ -1,4 +1,4 @@
-# ADR-020: Paper trading through a PaperBroker behind the broker order interface
+# ADR-021: Paper trading through a PaperBroker behind the broker order interface
 
 - Status: Accepted for review (12 Dec 2026, M4)
 - Source: M4 plan approved by Raj on 12 Dec 2026 (three PRs); ADR-0008 (one code path);

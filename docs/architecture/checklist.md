@@ -40,10 +40,10 @@ down cleanly.
 Gate: the engine trades on live or replayed prices with the paper broker; every M4
 traceability row is `tested`.
 
-- [x] M4a: broker order interface and paper broker (ADR-0020)
+- [x] M4a: broker order interface and paper broker (ADR-0021)
 - [x] M4a: OMS order state, deterministic ids, intent before call, UNKNOWN handling
 - [x] M4a: stop resizing on partial fills, exits by modifying the stop, flatten order
-- [x] M4a: modification cap and one live exit-side order per position (ADR-0021, migration 0005)
+- [x] M4a: modification cap and one live exit-side order per position (ADR-0022, migration 0005)
 - [x] M4a: runtime pre-trade risk with working and UNKNOWN orders, hard ceilings re-checked
 - [x] M4a: venture-stop latch and daily ledger
 - [ ] M4b: engine loop, time exits, flatten, day-end escalation, session close from the calendar

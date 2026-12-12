@@ -26,6 +26,10 @@ class RateLimitError(MarketDataError):
     """HTTP 429 from the broker."""
 
 
+class TransientError(MarketDataError):
+    """Network trouble or a broker-side (HTTP 5xx) failure; the same request may work later."""
+
+
 @dataclass(frozen=True, slots=True)
 class InstrumentRecord:
     instrument_token: int

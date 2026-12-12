@@ -4,7 +4,7 @@ The engine calls this from one task, so calls are serialised with a lock. Every 
 is preceded by the engine's lock gate (ADR-0015) and bounded by a timeout; a timeout is an
 unknown outcome, never a failure (ADR-0006).
 
-Per position (ADR-0014, ADR-0021):
+Per position (ADR-0014, ADR-0022):
 
 - The entry is a marketable LIMIT order. As it fills, one protective SL order covers the
   net quantity; later entry fills resize that stop.

@@ -40,6 +40,9 @@ from algot.persistence.models import Candle1m, CorporateAction, HistDownload, ta
 
 SOURCE = "kite_hist"
 CHUNK_DAYS = 55  # under Kite's 60-day limit for minute candles
+# PostgreSQL accepts at most 65,535 bind parameters per statement and a candle row uses 13,
+# so one 55-day response (about 14,000 bars) has to be written in several statements.
+INSERT_BATCH_ROWS = 2_000
 
 
 def ensure_partitions(conn: Connection, start: date, end: date) -> list[str]:
@@ -237,26 +240,27 @@ def ingest_response(
             }
             for c, flags in new_rows
         ]
-        stmt = insert(t).values(rows)
-        conn.execute(
-            stmt.on_conflict_do_update(
-                index_elements=["instrument_token", "source", "ts"],
-                set_={
-                    k: stmt.excluded[k]
-                    for k in (
-                        "open",
-                        "high",
-                        "low",
-                        "close",
-                        "volume",
-                        "quality_flags",
-                        "incomplete_reason",
-                        "ingested_at",
-                        "ingest_event_id",
-                    )
-                },
+        for i in range(0, len(rows), INSERT_BATCH_ROWS):  # all in the caller's transaction
+            stmt = insert(t).values(rows[i : i + INSERT_BATCH_ROWS])
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["instrument_token", "source", "ts"],
+                    set_={
+                        k: stmt.excluded[k]
+                        for k in (
+                            "open",
+                            "high",
+                            "low",
+                            "close",
+                            "volume",
+                            "quality_flags",
+                            "incomplete_reason",
+                            "ingested_at",
+                            "ingest_event_id",
+                        )
+                    },
+                )
             )
-        )
     return res
 
 

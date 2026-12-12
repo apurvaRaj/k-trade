@@ -15,12 +15,15 @@ import csv
 import hashlib
 import io
 import json
+import logging
+import re
 import struct
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
@@ -36,13 +39,18 @@ from algot.broker.marketdata import (
     InstrumentRecord,
     MarketDataError,
     RateLimitError,
+    TransientError,
 )
 from algot.clock import IST
 
+log = logging.getLogger(__name__)
+
 API_ROOT = "https://api.kite.trade"
+LOGIN_ROOT = "https://kite.zerodha.com/connect/login"
 WS_ROOT = "wss://ws.kite.trade"
 MAX_MINUTE_DAYS = 60  # Kite limit for one minute-interval request
 HISTORICAL_MIN_INTERVAL_S = 0.34  # Kite allows 3 historical requests a second
+RETRY_DELAYS_S = (1.0, 2.0, 4.0, 8.0, 16.0)  # waits between attempts of one GET
 
 
 # ---------------------------------------------------------------- parsing (pure)
@@ -159,11 +167,68 @@ def parse_tick_frame(frame: bytes) -> list[FeedTick]:
     return ticks
 
 
+# ---------------------------------------------------------------- daily login (ADR-0020)
+
+_TOKEN = re.compile(r"[A-Za-z0-9]+")
+
+
+def login_url(api_key: str) -> str:
+    return f"{LOGIN_ROOT}?{urlencode({'v': 3, 'api_key': api_key})}"
+
+
+def parse_request_token(pasted: str) -> str:
+    """The one-time request token from the redirect address, or the bare token itself."""
+    pasted = pasted.strip()
+    if _TOKEN.fullmatch(pasted):
+        return pasted
+    values = parse_qs(urlsplit(pasted).query).get("request_token", [])
+    if len(values) != 1 or not _TOKEN.fullmatch(values[0]):
+        raise AuthError("no request_token found; paste the whole address from the address bar")
+    return values[0]
+
+
+def exchange_request_token(
+    api_key: str,
+    api_secret: str,
+    request_token: str,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    timeout_s: float = 30.0,
+) -> str:
+    """Swap a one-time request token for the day's access token. Never retried or logged."""
+    checksum = hashlib.sha256(f"{api_key}{request_token}{api_secret}".encode()).hexdigest()
+    try:
+        with httpx.Client(base_url=API_ROOT, transport=transport, timeout=timeout_s) as http:
+            resp = http.post(
+                "/session/token",
+                data={"api_key": api_key, "request_token": request_token, "checksum": checksum},
+                headers={"X-Kite-Version": "3"},
+            )
+    except httpx.HTTPError as exc:
+        raise MarketDataError(f"login request failed: {type(exc).__name__}") from exc
+    if resp.status_code != 200:
+        raise AuthError(
+            f"Kite refused the login (HTTP {resp.status_code}); the one-time code lasts only a "
+            "few minutes, so log in again, and check the API key and secret if it repeats"
+        )
+    try:
+        token = resp.json()["data"]["access_token"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MarketDataError("unexpected login response from Kite") from exc
+    if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+        raise MarketDataError("unexpected access token format from Kite")
+    return token
+
+
 # ---------------------------------------------------------------- REST client
 
 
 class KiteDataClient:
-    """Synchronous REST client for instruments and historical candles."""
+    """Synchronous REST client for instruments and historical candles.
+
+    Every call is a read, so network errors, HTTP 429 and HTTP 5xx are retried after each of
+    ``RETRY_DELAYS_S``; the last error is raised. A rejected login is never retried.
+    """
 
     def __init__(
         self,
@@ -190,14 +255,25 @@ class KiteDataClient:
         self._http.close()
 
     def _get(self, path: str, params: dict[str, Any] | None = None) -> bytes:
+        for delay in RETRY_DELAYS_S:
+            try:
+                return self._get_once(path, params)
+            except (RateLimitError, TransientError) as exc:
+                log.warning("Kite request failed, retrying", extra={"error": str(exc)})
+                self._sleep(delay)
+        return self._get_once(path, params)
+
+    def _get_once(self, path: str, params: dict[str, Any] | None) -> bytes:
         try:
             resp = self._http.get(path, params=params)
         except httpx.HTTPError as exc:
-            raise MarketDataError(f"GET {path} failed: {type(exc).__name__}") from exc
+            raise TransientError(f"GET {path} failed: {type(exc).__name__}") from exc
         if resp.status_code == 429:
             raise RateLimitError(f"GET {path}: rate limited")
         if resp.status_code == 403:
             raise AuthError(f"GET {path}: access token rejected; log in again")
+        if resp.status_code >= 500:
+            raise TransientError(f"GET {path}: HTTP {resp.status_code}")
         if resp.status_code >= 400:
             raise MarketDataError(f"GET {path}: HTTP {resp.status_code}: {resp.text[:200]}")
         return resp.content
@@ -237,7 +313,8 @@ class KiteTickFeed:
 
     Yields FeedConnected, FeedTicks and FeedDisconnected events; the bar builder turns the
     connection events into incomplete-bar flags. Reconnects with capped exponential backoff
-    until cancelled. ``now`` is injected so tests and replays control time.
+    until cancelled, except when Kite refuses the login: reconnecting cannot fix that, so it
+    raises AuthError. ``now`` is injected so tests and replays control time.
     """
 
     def __init__(
@@ -280,5 +357,9 @@ class KiteTickFeed:
                                 raise MarketDataError(f"feed error: {data.get('data')!r}")
             except (OSError, TimeoutError, MarketDataError, websockets.WebSocketException) as exc:
                 yield FeedDisconnected(self._now(), type(exc).__name__)
+                if isinstance(exc, websockets.InvalidStatus) and (
+                    exc.response.status_code in (401, 403)
+                ):
+                    raise AuthError("live feed: access token rejected; log in again") from exc
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, self._max_backoff)
