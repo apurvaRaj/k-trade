@@ -52,6 +52,11 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>. PR #7 branch:
    `config/backtest.yaml` (null until real data). The holdout is the six months to `d_end`.
 5. **Vendor data** if the survivorship table from the completeness report shows too many
    F&O members with no Kite history (M2 first-run step 5).
+6. **NSE closing auction and spec v1.1** ([marketdata.md](marketdata.md), "Closing auction
+   session"): F&O stocks traded continuously only to 15:15 from 3 Aug to 4 Dec 2026, against
+   the frozen "09:15 to 15:30" session. That window lies inside a six-month holdout ending in
+   late 2026, so decide (per-stock session from the calendar, or exclude the window) before
+   any holdout is spent. Five points listed there.
 
 ## Blockers (all on Raj)
 

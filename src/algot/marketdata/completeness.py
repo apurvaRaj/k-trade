@@ -11,6 +11,10 @@ Every expected session minute of every instrument-day in scope lands in exactly 
 - unresolved: no candle and no evidence either way. A historical gap is never assumed to be
   a no-trade minute.
 
+Expected minutes follow the stock's session: F&O stocks (the closing-auction group) stop
+continuous trading at their dated close rule (15:15 from 3 Aug to 4 Dec 2026), and the closing
+auction after it has no 1-minute bars, so those minutes are not expected.
+
 The 0.1% target applies to missing + unresolved over all expected minutes (unresolved stays in
 the denominator), measured on the acceptance universe: point-in-time F&O members on days with
 membership evidence.
@@ -38,7 +42,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, or_, select
 
 from algot.marketdata.bars import BarFlag
-from algot.marketdata.calendar import SessionDay
+from algot.marketdata.calendar import CloseRule, NseCalendar, SessionDay
 from algot.persistence.models import Candle1m, Event, FoMembership, MarketHalt, table_of
 
 CATEGORIES = ("complete", "halt", "excluded", "no_trade", "missing", "unresolved")
@@ -215,6 +219,22 @@ def _scope_members(
     return out, [d for d in trading_days if d not in covered]
 
 
+def _fo_days(
+    conn: Connection, tokens: Sequence[int | None], trading_days: Sequence[date]
+) -> dict[int, set[date]]:
+    """Days on which each token was a point-in-time F&O member."""
+    t = table_of(FoMembership)
+    out: dict[int, set[date]] = defaultdict(set)
+    rows = conn.execute(
+        select(t.c.instrument_token, t.c.from_date, t.c.to_date).where(
+            t.c.instrument_token.in_([tok for tok in tokens if tok is not None])
+        )
+    ).all()
+    for token, f, to in rows:
+        out[token].update(d for d in trading_days if f <= d and (to is None or d <= to))
+    return out
+
+
 def build_report(
     conn: Connection,
     sessions: Mapping[date, SessionDay],
@@ -223,8 +243,15 @@ def build_report(
     *,
     tokens: Iterable[int] | None = None,
     no_history_flag_pct: Decimal = NO_HISTORY_FLAG_PCT,
+    close_rules: Sequence[CloseRule] | None = None,
 ) -> CompletenessReport:
-    """Completeness for explicit tokens, or for point-in-time F&O members when tokens is None."""
+    """Completeness for explicit tokens, or for point-in-time F&O members when tokens is None.
+
+    ``close_rules`` defaults to the reviewed calendar file's rules. Point-in-time F&O members
+    are in the FO group by definition; explicit tokens are FO on the days fo_membership lists
+    them, otherwise ALL.
+    """
+    rules = NseCalendar.load().close_rules if close_rules is None else close_rules
     trading_days = sorted(
         d
         for d, s in sessions.items()
@@ -237,6 +264,7 @@ def build_report(
         members = {(str(tok), tok): list(trading_days) for tok in tokens}
         no_evidence = []
         scope = "explicit instruments"
+    fo_days = {} if tokens is None else _fo_days(conn, [tok for _, tok in members], trading_days)
 
     report = CompletenessReport(
         start,
@@ -251,7 +279,12 @@ def build_report(
         if token is None or not days:
             report.history["none"].append(symbol)
             continue
-        day_counts = _token_days(conn, token, [sessions[d] for d in days])
+        fo = set(days) if tokens is None else fo_days.get(token, set())
+        day_counts = _token_days(
+            conn,
+            token,
+            [sessions[d].for_group("FO" if d in fo else "ALL", rules) for d in days],
+        )
         with_data = [dc for dc, has in day_counts if has]
         if not with_data:
             report.history["none"].append(symbol)

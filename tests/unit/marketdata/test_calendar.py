@@ -118,3 +118,78 @@ def test_holiday_has_no_session_times() -> None:
     with pytest.raises(CalendarError):
         SessionDay(date(2026, 1, 26), "HOLIDAY", None, None).close_at()
     assert SessionDay(date(2026, 1, 26), "HOLIDAY", None, None).minutes() == []
+
+
+# ---------------------------------------------------------------- closing auction (CAS)
+
+
+def test_fo_stocks_close_continuous_trading_at_1515_from_3_aug_to_4_dec_2026(
+    cal: NseCalendar,
+) -> None:
+    for d in (date(2026, 8, 3), date(2026, 12, 4)):
+        fo = cal.day(d, "FO")
+        minutes = fo.minutes()
+        assert len(minutes) == 360
+        assert minutes[-1] == datetime(d.year, d.month, d.day, 9, 44, tzinfo=UTC)  # 15:14 IST
+        assert fo.auction == (time(15, 15), time(15, 35))
+        assert len(cal.day(d).minutes()) == 375  # non-F&O stocks unchanged
+        assert cal.day(d).auction is None
+
+
+def test_fo_stocks_return_to_1530_with_a_1530_to_1540_auction_from_7_dec_2026(
+    cal: NseCalendar,
+) -> None:
+    fo = cal.day(date(2026, 12, 7), "FO")
+    assert len(fo.minutes()) == 375
+    assert fo.auction == (time(15, 30), time(15, 40))
+    before = cal.day(date(2026, 7, 31), "FO")
+    assert len(before.minutes()) == 375
+    assert before.auction is None
+
+
+def test_special_and_muhurat_sessions_keep_their_listed_hours_for_fo(cal: NseCalendar) -> None:
+    muhurat = cal.day(date(2026, 11, 8), "FO")
+    assert (muhurat.close_time, muhurat.auction) == (time(15, 15), None)
+    assert not cal.day(date(2026, 11, 10), "FO").is_trading  # holiday inside the window
+
+
+def test_unknown_group_is_refused(cal: NseCalendar) -> None:
+    with pytest.raises(CalendarError, match="group"):
+        cal.day(date(2026, 12, 7), "SME")
+
+
+_BASE: dict[str, Any] = {"normal_hours": {"open": "09:15", "close": "15:30"}, "years": {}}
+
+
+def _rule(**kw: Any) -> dict[str, Any]:
+    return {"group": "FO", "from": date(2026, 8, 3), "close": "15:15", "source": "test", **kw}
+
+
+@pytest.mark.parametrize(
+    ("rules", "match"),
+    [
+        ([_rule(close="15:45")], "after the normal close"),
+        ([_rule(auction=["15:10", "15:35"])], "auction must start"),
+        ([_rule(group="SME")], "group must be"),
+        ([_rule(to=date(2026, 8, 1))], "before 'from'"),
+        ([_rule(**{"from": "2026-08-03"})], "must be dates"),
+        ([_rule(), _rule(**{"from": date(2026, 12, 7)})], "overlap"),
+        ([_rule(to=date(2026, 12, 7)), _rule(**{"from": date(2026, 12, 7)})], "overlap"),
+    ],
+)
+def test_malformed_close_rules_are_refused(rules: list[dict[str, Any]], match: str) -> None:
+    with pytest.raises(CalendarError, match=match):
+        NseCalendar({**_BASE, "close_rules": rules})
+
+
+def test_rules_of_one_group_do_not_touch_another() -> None:
+    cal = NseCalendar(
+        {
+            "normal_hours": {"open": "09:15", "close": "15:30"},
+            "years": {2026: {}},
+            "close_rules": [_rule(to=date(2026, 12, 4), auction=["15:15", "15:35"])],
+        }
+    )
+    assert len(cal.day(date(2026, 9, 1), "FO").minutes()) == 360
+    assert len(cal.day(date(2026, 9, 1), "ALL").minutes()) == 375
+    assert len(cal.day(date(2026, 12, 7), "FO").minutes()) == 375

@@ -181,6 +181,56 @@ the development database password unless `ALGOT_DEV_DB_PASSWORD` is set (M5 repl
 5. Run the full backfill (at least 2 years) and the completeness report on the acceptance
    universe; Raj decides on vendor data from the survivorship table.
 
+## Closing auction session (CAS): dated close per stock group
+
+NSE moved the end of continuous trading for cash stocks with derivatives (F&O stocks, the
+closing-auction group) twice in 2026. The first real Kite download shows it: F&O stocks' last
+1-minute bar is 15:14 (360 bars) from 3 Aug to 4 Dec 2026, and 15:29 (375 bars) before that and
+from 7 Dec 2026.
+
+| Period | F&O stocks: continuous trading | Closing auction (CAS) | Other stocks |
+|---|---|---|---|
+| to 31 Jul 2026 | 09:15-15:30 | none | 09:15-15:30 |
+| 3 Aug to 4 Dec 2026 | 09:15-15:15 | 15:15-15:35 | 09:15-15:30 |
+| from 7 Dec 2026 | 09:15-15:30 | 15:30-15:40 | 09:15-15:30 |
+
+Sources: SEBI circular of 16 Jan 2026 (CAS framework); NSE circular NSE/CMTR/73362 of 18 Mar
+2026 (CAS guidelines, as cited by brokers); SEBI circular
+HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 Oct 2026 and NSE's cash-segment circular of 3 Dec
+2026 (revised timings from 7 Dec). Stock F&O contracts trade to 15:40, then 15:45 from 7 Dec.
+
+`nse_calendar.yaml` lists these as `close_rules` (group `FO`, dated, with the auction window).
+`NseCalendar.day(d, "FO")` and `SessionDay.for_group()` give a NORMAL session's hours for the
+group. The completeness report expects F&O members' minutes only to their group close, so the
+auction minutes no longer count as missing; explicit tokens use the FO close on the days
+`fo_membership` lists them. `trading_calendar` in the database still holds the market-wide
+session (unchanged schema); the rules come from the reviewed file. Special and Muhurat sessions
+keep their listed hours: NSE sets their auction offsets separately, and they are not modelled.
+
+### Please confirm (Raj)
+
+1. **M0 spec v1.0 section 3 says "a session is a normal NSE equity session, 09:15 to 15:30".**
+   For the whole research universe (F&O stocks) that was false from 3 Aug to 4 Dec 2026:
+   continuous trading ended 15:15 and the official close came from the auction. Pick one,
+   which makes spec v1.1: (a) define the session per stock from the calendar's close rules,
+   or (b) exclude 3 Aug to 4 Dec 2026 from research and the holdout. Either way the affected
+   backtests re-run. The window would sit inside a six-month holdout ending in late 2026, so
+   this needs deciding before any holdout is spent.
+2. **Daily close used by gap, ATR and the band check** is the CAS price in that window and
+   after 7 Dec (before: VWAP of the last 30 minutes). Kite's daily candle carries the official
+   close. Confirm this is acceptable in v1.1, or name another definition.
+3. **Engine and backtest times inside the window**: time exits (15:00 long, 14:50 short) and
+   the 15:10 flatten are before 15:15, but `flatten_escalate` (15:15) and the hard order window
+   end (15:20) fall in the auction transition, where continuous orders are not accepted. Zerodha's
+   MIS square-off time during that window also needs checking (the spec cites 15:25). From 7 Dec
+   nothing changes, as long as the CAS rules stay as they are now.
+4. **Backtest code still assumes 375 bars and a 15:29 last bar** (`strategy/base.py`
+   `SESSION_BARS`, the prior-close lock check in `backtest/db.py`). For F&O stocks in the window
+   the last bar is 15:14, and RVOL's 95% session-completeness rule passes at 360/375 only by a
+   small margin. Not changed here; it follows the decision in item 1.
+5. **Record the NSE circular number** for the 7 Dec change (3 Dec 2026, cash segment) in
+   `nse_calendar.yaml`; it came from news reports, not the NSE page itself.
+
 ## Open items
 
 - The pre-open volume convention is unknown until step 2 above; the first bar stays flagged

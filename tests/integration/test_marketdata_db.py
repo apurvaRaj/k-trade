@@ -439,12 +439,16 @@ def test_completeness_report_counts_five_categories_and_survivorship(
         )
         report = build_report(conn, sessions, D3, D4)
     totals = report.totals()
-    assert totals["expected"] == 750  # RELIANCE only: INFY and GONECO have no history
+    # RELIANCE only (INFY and GONECO have no history). As an F&O stock in the closing-auction
+    # window it trades continuously to 15:15 on 3 and 4 Dec 2026: 360 minutes a day, and the
+    # fixture's 15:15-15:29 bars are not expected minutes.
+    assert totals["expected"] == 720
+    assert [d.expected for d in report.days] == [360, 360]
     assert totals["halt"] == 10
     assert totals["excluded"] == 2  # the 11:00 spike and the rejected 12:00 bar
     assert totals["missing"] == 1  # 10:00 on 4 Dec, live evidence of trades
     assert totals["unresolved"] == 0
-    assert totals["complete"] == 750 - 10 - 2 - 1
+    assert totals["complete"] == 720 - 10 - 2 - 1
     assert report.history == {"full": ["RELIANCE"], "partial": [], "none": ["GONECO", "INFY"]}
     assert (report.no_history, report.members) == (2, 3)
     assert report.no_history_pct() == Decimal("66.67")
@@ -457,7 +461,7 @@ def test_completeness_report_counts_five_categories_and_survivorship(
         lenient = build_report(conn, sessions, D3, D4, no_history_flag_pct=Decimal(70))
     assert not lenient.no_history_flagged
     assert "FLAGGED" not in lenient.to_markdown()
-    assert report.gap_pct() == Decimal("0.1333")
+    assert report.gap_pct() == Decimal("0.1389")
     assert not report.passes
     assert "FAIL" in report.to_markdown()
     assert report.to_csv().splitlines()[0].startswith("instrument_token,trade_date,expected")
@@ -470,8 +474,20 @@ def test_completeness_counts_a_missing_day_as_unresolved(
     with db.begin() as conn:
         report = build_report(conn, sessions, D3, D4, tokens=[REL])
     assert report.history["partial"] == [str(REL)]
-    # 3 Dec has no data at all; 10:00 on 4 Dec is a gap with no live evidence.
+    # 3 Dec has no data at all; 10:00 on 4 Dec is a gap with no live evidence. No F&O
+    # membership is stored, so the token keeps the 15:30 close of non-F&O stocks.
     assert report.totals()["unresolved"] == 375 + 1
+
+
+@pytest.mark.req("A-COMPLETENESS")
+def test_completeness_uses_the_fo_close_for_explicit_tokens_on_member_days(
+    db: Engine, sessions: dict[date, Any]
+) -> None:
+    backfill(db, FixtureMarketData(FIXTURES), [REL], D3, D4, sessions, lambda: NOW)
+    with db.begin() as conn:
+        fo.store_membership(conn, {D4: {"RELIANCE"}}, [D3, D4], symbol_map(conn))
+        report = build_report(conn, sessions, D3, D4, tokens=[REL])
+    assert [(d.trade_date, d.expected) for d in report.days] == [(D3, 375), (D4, 360)]
 
 
 # ---------------------------------------------------------------- CLI end to end
