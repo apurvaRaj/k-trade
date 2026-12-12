@@ -49,6 +49,8 @@ def test_tags_are_deterministic_and_match_the_schema() -> None:
     a = entry_tag(strategy_version="orb-1", instrument_token=738561, signal_ts=TS)
     assert a == entry_tag(strategy_version="orb-1", instrument_token=738561, signal_ts=TS)
     assert a != entry_tag(strategy_version="orb-2", instrument_token=738561, signal_ts=TS)
+    salted = entry_tag(strategy_version="orb-1", instrument_token=738561, signal_ts=TS, salt="r")
+    assert salted != a
     pid = uuid.uuid4()
     e1 = exit_tag(position_id=pid, leg="STOP", exit_seq=1)
     assert e1 == exit_tag(position_id=pid, leg="STOP", exit_seq=1)

@@ -89,6 +89,7 @@ class OrderManager:
         now: Callable[[], datetime],
         tag_prefix: Literal["S", "T"] = "S",
         cost_model: CostModel | None = None,
+        tag_salt: str = "",
     ) -> None:
         self.db = db
         self.broker = broker
@@ -99,6 +100,7 @@ class OrderManager:
         self._gate = gate
         self._now = now
         self.tag_prefix = tag_prefix
+        self.tag_salt = tag_salt
         self.costs = cost_model or CostModel()
         self._lock = asyncio.Lock()
 
@@ -239,6 +241,7 @@ class OrderManager:
                 instrument_token=proposal.token,
                 signal_ts=proposal.signal_ts,
                 prefix=self.tag_prefix,
+                salt=self.tag_salt,
             ),
             exchange=inst.exchange,
             tradingsymbol=inst.tradingsymbol,

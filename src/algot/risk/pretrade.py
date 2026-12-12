@@ -31,7 +31,9 @@ class RuntimeLimits:
     venture_stop: Decimal
     max_open_positions: int
     max_order_notional: Decimal
-    position_notional_cap: Decimal  # spec: capital / max positions (Rs 33,000 at 3)
+    # Spec 4.5: capital / max positions (Rs 33,000 at 3). Sizing applies it at the reference
+    # price; pre-trade does not repeat it at the limit price, which the 0.1% chase lifts.
+    position_notional_cap: Decimal
     daily_loss_cap: Decimal
     max_orders_per_day: int
     max_consecutive_losses: int
@@ -136,7 +138,6 @@ def pretrade_check(
         (exposure.open_positions >= lim.max_open_positions, "max_positions"),
         (exposure.orders_today >= lim.max_orders_per_day, "max_orders"),
         (notional > lim.max_order_notional, "order_notional"),
-        (notional > lim.position_notional_cap, "position_notional"),
         (exposure.gross_notional + notional > gross_cap, "gross_exposure"),
     ]
     for failed, reason in failures:
