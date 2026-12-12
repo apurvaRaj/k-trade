@@ -90,6 +90,17 @@ All take `--env paper`. Broker access needs `ALGOT_KITE_API_KEY` and `ALGOT_KITE
 (from the day's manual login) in the environment, never in files; `--fixtures DIR` uses
 recorded fixtures instead.
 
+Daily login (ADR-0020), with `ALGOT_KITE_API_KEY` and `ALGOT_KITE_API_SECRET` in the environment:
+
+```
+algot kite login --env paper --token-file /path/to/kite-token.env
+```
+
+Load that file into the environment of the jobs below. The token expires at 6 AM the next day.
+Kite calls are retried after network errors, HTTP 429 and HTTP 5xx (5 retries, 31 s of waiting
+in all). A rejected token is not retried: the job stops and asks for a new login, and `record`
+first saves the bars it already has.
+
 ```
 algot data calendar-sync --env paper
 algot data instruments-sync --env paper

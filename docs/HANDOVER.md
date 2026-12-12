@@ -121,8 +121,9 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0017 | F&O membership keyed by the company's latest NSE symbol; delisted members kept (M2) |
 | 0018 | Research results as files referenced from `runs`; floats in decisions, tick-exact prices (M3) |
 | 0019 | Compliance evidence with provenance; missing evidence fails closed (M3, PR #7) |
+| 0020 | Command-line daily Kite login for market-data jobs until the M4 callback |
 
-Next new ADR: 0020.
+Next new ADR: 0021.
 
 ## Other references
 
