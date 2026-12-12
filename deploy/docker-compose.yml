@@ -2,7 +2,9 @@
 #   docker compose -f deploy/docker-compose.yml up -d postgres
 #   docker compose -f deploy/docker-compose.yml run --rm engine-migrate
 #   docker compose -f deploy/docker-compose.yml up engine
-# Production adds the API, jobs, Caddy, WAL archiving and Tailscale (M5).
+# Market-data jobs and the daily Kite login run in the one-off `jobs` service; see
+# docs/marketdata.md ("Running the jobs in Docker") for the host folders and commands.
+# Production adds the API, Caddy, WAL archiving and Tailscale (M5).
 name: algot
 
 services:
@@ -46,6 +48,34 @@ services:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 15s
+
+  # One-off market-data jobs and the daily Kite login (ADR-0020). Not started by `up`:
+  #   docker compose -f deploy/docker-compose.yml run --rm jobs data backfill --env paper ...
+  # Host folders under ALGOT_HOST_DIR (default: the repo's git-ignored var/):
+  #   kite.env              ALGOT_KITE_API_KEY and ALGOT_KITE_API_SECRET; read by compose, never
+  #                         mounted. Root-only (0600) on the server; never in git.
+  #   kite/kite-token.env   the day's ALGOT_KITE_ACCESS_TOKEN, written by `kite login`.
+  #   data/                 tick recordings, NSE downloads and reports (market_data.data_dir).
+  # kite/ and data/ must exist and belong to uid 10001 (the image's algot user).
+  jobs:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    profiles: ["jobs"]
+    command: ["--help"]
+    env_file:
+      - path: ${ALGOT_HOST_DIR:-../var}/kite.env
+        required: true
+      - path: ${ALGOT_HOST_DIR:-../var}/kite/kite-token.env
+        required: false   # absent before the first login
+    environment:
+      ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
+    volumes:
+      - ${ALGOT_HOST_DIR:-../var}/data:/app/var/data
+      - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   pgdata:

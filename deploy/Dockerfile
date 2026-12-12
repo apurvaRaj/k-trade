@@ -20,7 +20,12 @@ COPY migrations ./migrations
 COPY alembic.ini ./
 RUN uv sync --no-dev
 
-RUN useradd --system --uid 10001 algot
+# Mount points the jobs write to, owned by algot so a fresh volume inherits the owner:
+# /app/var/data for market data (settings: market_data.data_dir) and /app/var/kite for the
+# day's Kite token file (ADR-0020). Both are git-ignored and docker-ignored.
+RUN useradd --system --uid 10001 algot \
+    && install -d -o algot -g algot -m 0750 /app/var/data \
+    && install -d -o algot -g algot -m 0700 /app/var/kite
 USER algot
 
 # Secrets arrive as ALGOT_* environment variables at run time, never in the image.
