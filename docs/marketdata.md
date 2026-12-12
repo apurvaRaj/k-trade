@@ -124,6 +124,48 @@ corporate-actions, backfill, completeness, then the compliance loaders (symbol-c
 come before them so renamed symbols resolve). After each new corporate-actions load, run
 repull-adjusted if it reports stale histories.
 
+## Running the jobs in Docker
+
+`deploy/docker-compose.yml` has a one-off `jobs` service (profile `jobs`, so `up` never starts
+it). It runs the same `algot` commands as above inside the image, as user `algot` (uid 10001).
+It reads three host paths under `ALGOT_HOST_DIR` (default: the repo's git-ignored `var/`; on
+the server, a folder outside the checkout such as `/srv/algot`):
+
+| Host path | In the container | Content |
+|---|---|---|
+| `kite.env` | not mounted; compose reads it | `ALGOT_KITE_API_KEY=` and `ALGOT_KITE_API_SECRET=`. Owner-only (0600). Never in git or chat. |
+| `kite/kite-token.env` | `/app/var/kite/kite-token.env` | the day's `ALGOT_KITE_ACCESS_TOKEN`, written by `kite login` |
+| `data/` | `/app/var/data` | tick recordings, NSE downloads, reports (`market_data.data_dir`) |
+
+One-time setup on the host (the folders must belong to uid 10001, or the jobs cannot write):
+
+```bash
+export ALGOT_HOST_DIR=/srv/algot        # leave unset to use the repo's var/
+sudo install -d -m 0755 "$ALGOT_HOST_DIR"
+sudo install -d -o 10001 -g 10001 -m 0750 "$ALGOT_HOST_DIR/data"
+sudo install -d -o 10001 -g 10001 -m 0700 "$ALGOT_HOST_DIR/kite"
+sudo install -m 0600 /dev/null "$ALGOT_HOST_DIR/kite.env"
+sudoedit "$ALGOT_HOST_DIR/kite.env"     # type the two ALGOT_KITE_* lines yourself
+```
+
+Every day, then the jobs (compose reads `kite-token.env` at the start of each `run`, so a new
+login takes effect on the next command):
+
+```bash
+alias algot-jobs='docker compose -f deploy/docker-compose.yml run --rm jobs'
+docker compose -f deploy/docker-compose.yml up -d postgres
+docker compose -f deploy/docker-compose.yml run --rm engine-migrate
+algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env
+algot-jobs data backfill --env paper --from 2026-11-01 --to 2026-12-04 --symbols RELIANCE,INFY
+algot-jobs data record --env paper --symbols RELIANCE,INFY,...      # in market hours, until the close
+algot-jobs data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
+```
+
+Input files (`--csv`, `--bhav-dir`, `--replay`) must be inside the data folder: copy them to
+`$ALGOT_HOST_DIR/data/inbox/` and pass `/app/var/data/inbox/<file>`. Output paths printed by
+the jobs (`/app/var/data/...`) are under `$ALGOT_HOST_DIR/data/` on the host. The service uses
+the development database password unless `ALGOT_DEV_DB_PASSWORD` is set (M5 replaces this).
+
 ## First real-data run (once Kite credentials exist)
 
 1. Run the commands above for a short window (one month, five instruments) and read the
