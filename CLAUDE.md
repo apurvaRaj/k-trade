@@ -57,6 +57,7 @@ Where things live:
 | [docs/marketdata.md](docs/marketdata.md) | M2: bar rules, provenance, run order, first real-data run |
 | [docs/backtest.md](docs/backtest.md) | M3: components, 15 interpretation choices, what needs real data |
 | `docs/compliance.md` (PR #7) | M3 compliance loaders, sources, 10 points for Raj |
+| [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, points to confirm |
 
 ## Stack
 
@@ -75,12 +76,13 @@ src/algot/
   persistence/    models.py (all tables), db helpers, events
   engine/         advisory-lock single engine, app skeleton
   domain/         pure types and tick rounding (no I/O)
-  broker/         Kite market data (read only), fixtures; NO order placement yet
+  broker/         Kite market data (read only), fixtures, order interface, paper broker;
+                  NO real order placement (no Kite order adapter until M6)
   marketdata/     M2: calendar, instruments, F&O membership, candles, bars, repair, completeness
   strategy/       ORB, VWAP pullback (pure, closed bars only)
   risk/           costs, sizing, limits (pure)
   backtest/       M3: universe, SimBroker, runner, walk-forward, bootstrap, acceptance, reports
-  oms/            placeholder for M4
+  oms/            M4: order state, ids, positions, store, order manager
 migrations/       Alembic, forward-only in production
 config/           base.yaml + backtest/paper/live.yaml (no secrets)
 tests/            unit/, integration/ (real PostgreSQL), contract/, fixtures/

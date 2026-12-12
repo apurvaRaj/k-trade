@@ -199,11 +199,17 @@ def test_duplicate_client_order_id_rejected(conn: Connection) -> None:
 @pytest.mark.req("FR-10")
 def test_duplicate_position_leg_sequence_rejected(conn: Connection) -> None:
     ids = _seed(conn)
-    _order(conn, ids, leg="FLATTEN", seq=1, tt="SELL")
+    first = _order(conn, ids, leg="FLATTEN", seq=1, tt="SELL")
     savepoint = conn.begin_nested()
     with pytest.raises(IntegrityError, match="uq_orders_position_id_leg_exit_seq"):
         _order(conn, ids, leg="FLATTEN", seq=1, tt="SELL")
     savepoint.rollback()
+    # one live exit-side order per position (migration 0005): end the first one
+    _exec(
+        conn,
+        "UPDATE orders SET submission = 'ACKED', broker_status = 'CANCELLED' WHERE id = :id",
+        id=first,
+    )
     _order(conn, ids, leg="FLATTEN", seq=2, tt="SELL")  # next sequence is fine
 
 
@@ -411,4 +417,4 @@ def test_downgrade_and_upgrade_round_trip(db_url: str, migrated_db: Engine) -> N
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     with migrated_db.connect() as connection:
-        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0004"
+        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0005"

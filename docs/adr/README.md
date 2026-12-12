@@ -23,3 +23,5 @@ Accepted with the v2.1 proposal and v2.1.1 addendum, approved by Raj on 7 Dec 20
 | [0017](0017-fo-membership-by-company-symbol.md) | Point-in-time F&O membership keyed by the company's latest NSE symbol (NSE symbol-change list); delisted members kept with no token (M2) |
 | [0018](0018-research-results-as-files.md) | Research results as files referenced from `runs`; floats in the decision path, tick-exact order prices (M3) |
 | [0019](0019-compliance-evidence-fails-closed.md) | Compliance evidence (F&O ban, ASM/GSM, price bands) with provenance; missing evidence fails closed (M3) |
+| [0020](0020-paper-broker.md) | Paper trading through a PaperBroker behind the broker order interface; no Kite order adapter in M4; raw ticks not stored in paper (M4) |
+| [0021](0021-modification-cap.md) | Kite's 25-modification cap: count when sent, replace the stop at a soft cap of 20, one live exit-side order per position (M4) |
