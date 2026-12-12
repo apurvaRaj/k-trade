@@ -13,8 +13,15 @@ import pytest
 from sqlalchemy import Connection, Engine, text
 
 from algot.broker.fixtures import FixtureMarketData
-from algot.broker.marketdata import Candle, CandleResponse, InstrumentRecord
+from algot.broker.marketdata import (
+    AuthError,
+    Candle,
+    CandleResponse,
+    FeedDisconnected,
+    InstrumentRecord,
+)
 from algot.cli import main
+from algot.marketdata import cli as data_cli
 from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
 from algot.marketdata import symbol_changes as sc
@@ -254,6 +261,29 @@ def test_backfill_from_fixtures_validates_and_records_provenance(
     with db.connect() as conn:
         assert candle_data_hash(conn, [REL], ist(D3, 9, 15), ist(D4, 15, 30)) == h1
         assert h1[1] == 748
+
+
+@pytest.mark.req("FR-04")
+def test_a_full_55_day_response_is_stored(db: Engine) -> None:
+    """About 14,000 bars: more bind parameters than PostgreSQL takes in one statement."""
+    start, end = date(2026, 9, 1), date(2026, 10, 25)
+    with db.connect() as conn:
+        days = load_session_days(conn, start, end)
+    one = Decimal(100)
+    candles = [
+        Candle(s.open_at() + timedelta(minutes=m), one, one, one, one, 10)
+        for s in days.values()
+        if s.is_trading
+        for m in range(int((s.close_at() - s.open_at()).total_seconds()) // 60)
+    ]
+    assert len(candles) * 13 > 65_535
+    resp = CandleResponse(REL, ist(start, 9, 15), ist(end, 15, 30), candles, "x" * 64)
+    with db.begin() as conn:
+        first = ingest_response(conn, resp, days, NOW)
+        again = ingest_response(conn, resp, days, NOW)
+        stored = _rows(conn, "SELECT count(*) FROM candles_1m WHERE source = 'kite_hist'")[0][0]
+    assert (first.inserted, first.rejected) == (len(candles), 0)
+    assert again.unchanged == stored == len(candles)
 
 
 @pytest.mark.req("FR-04")
@@ -528,3 +558,31 @@ def test_cli_needs_kite_credentials_without_fixtures(
     monkeypatch.delenv("ALGOT_KITE_ACCESS_TOKEN", raising=False)
     assert main(["data", "instruments-sync", "--env", "paper"]) == 2
     assert "ALGOT_KITE_ACCESS_TOKEN" in capsys.readouterr().err
+
+
+def test_cli_record_keeps_bars_and_asks_for_a_login_when_kite_refuses(
+    db: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: Any
+) -> None:
+    class RefusedFeed:
+        def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+
+        async def events(self, tokens: Any) -> Any:
+            yield FeedDisconnected(ist(D4, 10, 0), "InvalidStatus")
+            raise AuthError("live feed: access token rejected; log in again")
+
+    class Friday:
+        def now(self) -> datetime:
+            return ist(D4, 10, 0)
+
+    monkeypatch.setenv("ALGOT_DATABASE_URL", db_url)
+    monkeypatch.setenv("ALGOT_KITE_API_KEY", "k")
+    monkeypatch.setenv("ALGOT_KITE_ACCESS_TOKEN", "t")
+    monkeypatch.setattr(data_cli, "KiteTickFeed", RefusedFeed)
+    monkeypatch.setattr(data_cli, "WallClock", Friday)
+    monkeypatch.setattr(data_cli, "_data_dir", lambda settings: tmp_path)
+    assert main(["data", "record", "--env", "paper", "--symbols", "RELIANCE"]) == 1
+    printed = capsys.readouterr()
+    assert "record: 0 bars" in printed.out
+    assert "log in again" in printed.err
+    with db.connect() as conn:
+        assert len(_rows(conn, "SELECT 1 FROM events WHERE type = 'live_session'")) == 1

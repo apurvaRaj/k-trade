@@ -12,6 +12,7 @@ M2 commands (market data; see docs/marketdata.md):
               halts|record|eod|completeness> --env paper [...]
   algot data <compliance-ban|compliance-bands|compliance-surveillance|compliance-coverage>
               --env paper [...]   (docs/compliance.md)
+  algot kite login --env paper --token-file FILE      daily Kite login (ADR-0020)
 Live mode additionally needs --confirm-live.
 """
 
@@ -19,10 +20,12 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from algot.backtest import cli as backtest_cli
+from algot.broker import login_cli
+from algot.broker.marketdata import MarketDataError
 from algot.engine.app import ExitCode, run_engine
 from algot.marketdata import cli as data_cli
 from algot.observability import configure_logging
@@ -50,6 +53,7 @@ def _parser() -> argparse.ArgumentParser:
 
     common(sub.add_parser("engine", help="run the trading engine"))
     data_cli.add_parser(sub, common)
+    login_cli.add_parser(sub, common)
     backtest_cli.add_parser(sub, common)
     return parser
 
@@ -82,18 +86,28 @@ def main(argv: Sequence[str] | None = None) -> int:
         except ConfigError as exc:
             print(f"config error: {exc}", file=sys.stderr)
             return int(ExitCode.CONFIG_ERROR)
+    if args.command == "kite":
+        return _broker_job(lambda: login_cli.run(args, settings))
     try:
         settings.require_database_url()
     except ConfigError as exc:
         print(f"config error: {exc}", file=sys.stderr)
         return int(ExitCode.CONFIG_ERROR)
     if args.command == "data":
-        try:
-            return data_cli.run(args, settings)
-        except ConfigError as exc:
-            print(f"config error: {exc}", file=sys.stderr)
-            return int(ExitCode.CONFIG_ERROR)
+        return _broker_job(lambda: data_cli.run(args, settings))
     return run_engine(settings)
+
+
+def _broker_job(job: Callable[[], int]) -> int:
+    """Run a command that talks to Kite; report expected failures in one line, no traceback."""
+    try:
+        return job()
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return int(ExitCode.CONFIG_ERROR)
+    except MarketDataError as exc:
+        print(f"Kite error: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":  # pragma: no cover
