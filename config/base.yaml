@@ -40,12 +40,12 @@ engine:
   event_queue_max: 10000
   shutdown_timeout_seconds: 10
 
-oms:                          # M4; ADR-0021
+oms:                          # M4; ADR-0022
   modify_soft_cap: 20         # replace a stop after this many modifications; Kite caps at 25
   broker_call_timeout_seconds: 5   # a timeout is an unknown outcome, never a failure
   unknown_lookup_attempts: 3  # order-book lookups by tag after an unknown place outcome
 
-paper:                        # M4 paper broker; ADR-0020
+paper:                        # M4 paper broker; ADR-0021
   slippage_ticks: 1           # when a tick has no depth
   volume_cap_pct: 10          # share of each tick's traded volume an order may take
   record_ticks: false         # raw ticks not stored until Zerodha confirms data storage

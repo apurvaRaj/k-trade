@@ -690,7 +690,7 @@ class Order(Base):
         CheckConstraint(
             "position_id IS NOT NULL OR leg = 'TEST'", name="position_required_unless_test"
         ),
-        # Kite's cap on modifications of one order (ADR-0021).
+        # Kite's cap on modifications of one order (ADR-0022).
         CheckConstraint(
             "modify_count >= 0 AND modify_count <= 25", name="modify_count_within_broker_cap"
         ),

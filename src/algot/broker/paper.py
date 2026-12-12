@@ -1,4 +1,4 @@
-"""Paper broker: a pessimistic exchange simulator fed by live or replayed ticks (ADR-0020).
+"""Paper broker: a pessimistic exchange simulator fed by live or replayed ticks (ADR-0021).
 
 It implements ``OrderBroker`` without any network call. There is no code path from here to a
 Kite order endpoint, so paper trading cannot place a real order.
@@ -14,7 +14,7 @@ Fill rules (pessimistic, in the spirit of the M3 SimBroker, spec section 8.2):
   ``slippage_ticks``; it fills only if that price is at or under its limit. Sells mirror it.
 - An SL order triggers when the last price reaches its trigger (sell stops at or below,
   buy stops at or above), then works as a limit order at its limit price.
-- More than 25 modifications of one order are refused, as Kite does (ADR-0021).
+- More than 25 modifications of one order are refused, as Kite does (ADR-0022).
 """
 
 from __future__ import annotations

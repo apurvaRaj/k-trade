@@ -13,8 +13,15 @@ import pytest
 from sqlalchemy import Connection, Engine, text
 
 from algot.broker.fixtures import FixtureMarketData
-from algot.broker.marketdata import Candle, CandleResponse, InstrumentRecord
+from algot.broker.marketdata import (
+    AuthError,
+    Candle,
+    CandleResponse,
+    FeedDisconnected,
+    InstrumentRecord,
+)
 from algot.cli import main
+from algot.marketdata import cli as data_cli
 from algot.marketdata import corporate_actions as ca
 from algot.marketdata import fo_membership as fo
 from algot.marketdata import symbol_changes as sc
@@ -257,6 +264,29 @@ def test_backfill_from_fixtures_validates_and_records_provenance(
 
 
 @pytest.mark.req("FR-04")
+def test_a_full_55_day_response_is_stored(db: Engine) -> None:
+    """About 14,000 bars: more bind parameters than PostgreSQL takes in one statement."""
+    start, end = date(2026, 9, 1), date(2026, 10, 25)
+    with db.connect() as conn:
+        days = load_session_days(conn, start, end)
+    one = Decimal(100)
+    candles = [
+        Candle(s.open_at() + timedelta(minutes=m), one, one, one, one, 10)
+        for s in days.values()
+        if s.is_trading
+        for m in range(int((s.close_at() - s.open_at()).total_seconds()) // 60)
+    ]
+    assert len(candles) * 13 > 65_535
+    resp = CandleResponse(REL, ist(start, 9, 15), ist(end, 15, 30), candles, "x" * 64)
+    with db.begin() as conn:
+        first = ingest_response(conn, resp, days, NOW)
+        again = ingest_response(conn, resp, days, NOW)
+        stored = _rows(conn, "SELECT count(*) FROM candles_1m WHERE source = 'kite_hist'")[0][0]
+    assert (first.inserted, first.rejected) == (len(candles), 0)
+    assert again.unchanged == stored == len(candles)
+
+
+@pytest.mark.req("FR-04")
 def test_download_dates_are_recorded_per_instrument(db: Engine, sessions: dict[date, Any]) -> None:
     src = FixtureMarketData(FIXTURES)
     backfill(db, src, [REL], D3, D4, sessions, lambda: NOW)
@@ -409,12 +439,16 @@ def test_completeness_report_counts_five_categories_and_survivorship(
         )
         report = build_report(conn, sessions, D3, D4)
     totals = report.totals()
-    assert totals["expected"] == 750  # RELIANCE only: INFY and GONECO have no history
+    # RELIANCE only (INFY and GONECO have no history). As an F&O stock in the closing-auction
+    # window it trades continuously to 15:15 on 3 and 4 Dec 2026: 360 minutes a day, and the
+    # fixture's 15:15-15:29 bars are not expected minutes.
+    assert totals["expected"] == 720
+    assert [d.expected for d in report.days] == [360, 360]
     assert totals["halt"] == 10
     assert totals["excluded"] == 2  # the 11:00 spike and the rejected 12:00 bar
     assert totals["missing"] == 1  # 10:00 on 4 Dec, live evidence of trades
     assert totals["unresolved"] == 0
-    assert totals["complete"] == 750 - 10 - 2 - 1
+    assert totals["complete"] == 720 - 10 - 2 - 1
     assert report.history == {"full": ["RELIANCE"], "partial": [], "none": ["GONECO", "INFY"]}
     assert (report.no_history, report.members) == (2, 3)
     assert report.no_history_pct() == Decimal("66.67")
@@ -427,7 +461,7 @@ def test_completeness_report_counts_five_categories_and_survivorship(
         lenient = build_report(conn, sessions, D3, D4, no_history_flag_pct=Decimal(70))
     assert not lenient.no_history_flagged
     assert "FLAGGED" not in lenient.to_markdown()
-    assert report.gap_pct() == Decimal("0.1333")
+    assert report.gap_pct() == Decimal("0.1389")
     assert not report.passes
     assert "FAIL" in report.to_markdown()
     assert report.to_csv().splitlines()[0].startswith("instrument_token,trade_date,expected")
@@ -440,8 +474,20 @@ def test_completeness_counts_a_missing_day_as_unresolved(
     with db.begin() as conn:
         report = build_report(conn, sessions, D3, D4, tokens=[REL])
     assert report.history["partial"] == [str(REL)]
-    # 3 Dec has no data at all; 10:00 on 4 Dec is a gap with no live evidence.
+    # 3 Dec has no data at all; 10:00 on 4 Dec is a gap with no live evidence. No F&O
+    # membership is stored, so the token keeps the 15:30 close of non-F&O stocks.
     assert report.totals()["unresolved"] == 375 + 1
+
+
+@pytest.mark.req("A-COMPLETENESS")
+def test_completeness_uses_the_fo_close_for_explicit_tokens_on_member_days(
+    db: Engine, sessions: dict[date, Any]
+) -> None:
+    backfill(db, FixtureMarketData(FIXTURES), [REL], D3, D4, sessions, lambda: NOW)
+    with db.begin() as conn:
+        fo.store_membership(conn, {D4: {"RELIANCE"}}, [D3, D4], symbol_map(conn))
+        report = build_report(conn, sessions, D3, D4, tokens=[REL])
+    assert [(d.trade_date, d.expected) for d in report.days] == [(D3, 375), (D4, 360)]
 
 
 # ---------------------------------------------------------------- CLI end to end
@@ -528,3 +574,31 @@ def test_cli_needs_kite_credentials_without_fixtures(
     monkeypatch.delenv("ALGOT_KITE_ACCESS_TOKEN", raising=False)
     assert main(["data", "instruments-sync", "--env", "paper"]) == 2
     assert "ALGOT_KITE_ACCESS_TOKEN" in capsys.readouterr().err
+
+
+def test_cli_record_keeps_bars_and_asks_for_a_login_when_kite_refuses(
+    db: Engine, db_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: Any
+) -> None:
+    class RefusedFeed:
+        def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+
+        async def events(self, tokens: Any) -> Any:
+            yield FeedDisconnected(ist(D4, 10, 0), "InvalidStatus")
+            raise AuthError("live feed: access token rejected; log in again")
+
+    class Friday:
+        def now(self) -> datetime:
+            return ist(D4, 10, 0)
+
+    monkeypatch.setenv("ALGOT_DATABASE_URL", db_url)
+    monkeypatch.setenv("ALGOT_KITE_API_KEY", "k")
+    monkeypatch.setenv("ALGOT_KITE_ACCESS_TOKEN", "t")
+    monkeypatch.setattr(data_cli, "KiteTickFeed", RefusedFeed)
+    monkeypatch.setattr(data_cli, "WallClock", Friday)
+    monkeypatch.setattr(data_cli, "_data_dir", lambda settings: tmp_path)
+    assert main(["data", "record", "--env", "paper", "--symbols", "RELIANCE"]) == 1
+    printed = capsys.readouterr()
+    assert "record: 0 bars" in printed.out
+    assert "log in again" in printed.err
+    with db.connect() as conn:
+        assert len(_rows(conn, "SELECT 1 FROM events WHERE type = 'live_session'")) == 1

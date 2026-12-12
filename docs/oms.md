@@ -4,12 +4,12 @@ M4 is built in three pull requests (plan approved by Raj on 12 Dec 2026):
 
 | Part | Content | Status |
 |---|---|---|
-| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0020/0021 | This PR |
+| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0021/0022 | This PR |
 | M4b | Engine loop: ticks -> bars -> strategies -> risk -> OMS; time exits, flatten, day-end escalation; replay and synthetic price sources | Next |
 | M4c | Breakers, kill switch via `commands` and CLI, alerts outbox, reconciliation (start-up, every minute, end of day), rate limiter, remaining M4 traceability rows | After M4b |
 
 **Nothing in M4 can place a real order.** The only `OrderBroker` implementation is the paper
-broker, which has no network code (ADR-0020).
+broker, which has no network code (ADR-0021).
 
 ## Components (M4a)
 
@@ -35,7 +35,7 @@ broker, which has no network code (ADR-0020).
 - Partial entry fills resize the stop. Exits modify the stop into a marketable limit. With no
   stop, or a stop that used all 25 modifications, a FLATTEN order is placed after the old
   order is cancelled.
-- Stops that used `oms.modify_soft_cap` (20) modifications are replaced (ADR-0021).
+- Stops that used `oms.modify_soft_cap` (20) modifications are replaced (ADR-0022).
 - The venture-stop latch is an append-only `events` row (`VENTURE_STOP_LATCHED`), scoped by
   mode, so it survives restarts and the engine cannot clear it.
 - Paper and live P&L are kept apart (`total_net_pnl` by run mode; `daily_ledger` by mode).
@@ -56,7 +56,7 @@ alert, rather than moving frozen times (that would need spec v1.1).
 2. **Charges per execution.** Estimated charges are computed per execution with the
    `zerodha-eq-intraday-2026-12` model. Brokerage is per order (capped at Rs 20), so a
    partially filled order is charged slightly more than Kite would (pessimistic).
-3. **Soft cap 20** before a stop is replaced (ADR-0021), leaving 5 modifications for the
+3. **Soft cap 20** before a stop is replaced (ADR-0022), leaving 5 modifications for the
    exit ladder's four steps plus the conversion into a limit.
 4. **Paper fills without circuit locks.** The tick stream has no price bands, so the paper
    broker does not refuse fills at a band; entries at a band are already refused by the

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import http
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -12,7 +13,13 @@ import websockets
 
 from algot.broker.fixtures import RecordedTickFeed
 from algot.broker.kite import KiteTickFeed
-from algot.broker.marketdata import FeedConnected, FeedDisconnected, FeedEvent, FeedTicks
+from algot.broker.marketdata import (
+    AuthError,
+    FeedConnected,
+    FeedDisconnected,
+    FeedEvent,
+    FeedTicks,
+)
 from algot.marketdata.bars import BarBuilder, BarFlag
 from algot.marketdata.live import LiveBarService, TickRecorder, session_until
 from tests.kite_frames import frame, full_packet
@@ -75,6 +82,34 @@ async def test_feed_error_message_disconnects() -> None:
                 break
     assert isinstance(events[-1], FeedDisconnected)
     assert events[-1].reason == "MarketDataError"
+
+
+@pytest.mark.parametrize(("status", "fatal"), [(403, True), (503, False)])
+async def test_feed_stops_only_when_the_login_is_rejected(status: int, fatal: bool) -> None:
+    async def server(ws: websockets.ServerConnection) -> None: ...
+
+    def refuse(ws: websockets.ServerConnection, request: object) -> object:
+        return ws.respond(http.HTTPStatus(status), "no")
+
+    events: list[FeedEvent] = []
+    async with websockets.serve(server, "127.0.0.1", 0, process_request=refuse) as srv:  # type: ignore[arg-type]
+        port = srv.sockets[0].getsockname()[1]
+        feed = KiteTickFeed(
+            "k", "t", now=lambda: OPEN, url=f"ws://127.0.0.1:{port}", max_backoff_s=0.01
+        )
+
+        async def consume() -> None:
+            async for ev in feed.events([1]):
+                events.append(ev)
+                if len(events) == 2:
+                    break
+
+        if fatal:
+            with pytest.raises(AuthError, match="log in again"):
+                await consume()
+        else:
+            await consume()
+    assert [type(e) for e in events] == [FeedDisconnected] * (1 if fatal else 2)
 
 
 def _session_events() -> list[FeedEvent]:

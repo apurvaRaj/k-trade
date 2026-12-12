@@ -52,6 +52,11 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>. PR #7 branch:
    `config/backtest.yaml` (null until real data). The holdout is the six months to `d_end`.
 5. **Vendor data** if the survivorship table from the completeness report shows too many
    F&O members with no Kite history (M2 first-run step 5).
+6. **NSE closing auction and spec v1.1** ([marketdata.md](marketdata.md), "Closing auction
+   session"): F&O stocks traded continuously only to 15:15 from 3 Aug to 4 Dec 2026, against
+   the frozen "09:15 to 15:30" session. That window lies inside a six-month holdout ending in
+   late 2026, so decide (per-stock session from the calendar, or exclude the window) before
+   any holdout is spent. Five points listed there.
 
 ## Blockers (all on Raj)
 
@@ -121,10 +126,11 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0017 | F&O membership keyed by the company's latest NSE symbol; delisted members kept (M2) |
 | 0018 | Research results as files referenced from `runs`; floats in decisions, tick-exact prices (M3) |
 | 0019 | Compliance evidence with provenance; missing evidence fails closed (M3, PR #7) |
-| 0020 | Paper trading through a PaperBroker; no Kite order adapter in M4 (M4) |
-| 0021 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
+| 0020 | Command-line daily Kite login for market-data jobs until the M4 callback |
+| 0021 | Paper trading through a PaperBroker; no Kite order adapter in M4 (M4) |
+| 0022 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
 
-Next new ADR: 0022.
+Next new ADR: 0023.
 
 ## Other references
 

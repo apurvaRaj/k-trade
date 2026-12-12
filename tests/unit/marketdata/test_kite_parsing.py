@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import struct
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
 
 from algot.broker.kite import (
+    RETRY_DELAYS_S,
     KiteDataClient,
     KiteTickFeed,
+    exchange_request_token,
+    login_url,
     parse_historical,
     parse_instruments_csv,
+    parse_request_token,
     parse_tick_frame,
     parse_tick_packet,
 )
@@ -85,6 +91,7 @@ def test_heartbeat_and_odd_packets() -> None:
 
 
 def _client(handler: httpx.MockTransport, **kw: object) -> KiteDataClient:
+    kw.setdefault("sleep", lambda s: None)
     return KiteDataClient("key", "tok", transport=handler, **kw)  # type: ignore[arg-type]
 
 
@@ -144,3 +151,106 @@ def test_credentials_are_required() -> None:
         KiteDataClient("", "x")
     with pytest.raises(AuthError):
         KiteTickFeed("k", "", now=lambda: TS)
+
+
+# ---------------------------------------------------------------- retries
+
+
+@pytest.mark.parametrize("failure", [429, 500, 503, "network"])
+def test_client_retries_transient_failures(failure: int | str) -> None:
+    calls = 0
+    sleeps: list[float] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls > 2:
+            return httpx.Response(200, content=(FIXTURES / "instruments_NSE.csv").read_bytes())
+        if failure == "network":
+            raise httpx.ReadTimeout("slow")
+        assert isinstance(failure, int)
+        return httpx.Response(failure)
+
+    c = _client(httpx.MockTransport(handle), sleep=sleeps.append)
+    assert c.fetch_instruments("NSE")
+    assert calls == 3
+    assert sleeps == list(RETRY_DELAYS_S[:2])
+
+
+@pytest.mark.parametrize(
+    ("status", "attempts"), [(400, 1), (403, 1), (429, 1 + len(RETRY_DELAYS_S))]
+)
+def test_client_gives_up_and_never_retries_a_rejected_login(status: int, attempts: int) -> None:
+    calls = 0
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status)
+
+    with pytest.raises(MarketDataError):
+        _client(httpx.MockTransport(handle)).fetch_instruments("NSE")
+    assert calls == attempts
+
+
+# ---------------------------------------------------------------- daily login
+
+
+def test_login_url_carries_the_api_key() -> None:
+    assert login_url("key") == "https://kite.zerodha.com/connect/login?v=3&api_key=key"
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    ["req1", " req1\n", "http://127.0.0.1/?action=login&status=success&request_token=req1"],
+)
+def test_request_token_is_read_from_the_address(pasted: str) -> None:
+    assert parse_request_token(pasted) == "req1"
+
+
+@pytest.mark.parametrize(
+    "pasted", ["", "http://127.0.0.1/?status=cancelled", "http://127.0.0.1/?request_token=a%0Ab"]
+)
+def test_address_without_a_usable_token_is_refused(pasted: str) -> None:
+    with pytest.raises(AuthError, match="request_token"):
+        parse_request_token(pasted)
+
+
+def test_exchange_sends_the_documented_checksum() -> None:
+    seen: list[httpx.Request] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        seen.append(req)
+        return httpx.Response(200, json={"status": "success", "data": {"access_token": "day1"}})
+
+    token = exchange_request_token("key", "sec", "req", transport=httpx.MockTransport(handle))
+    assert token == "day1"
+    assert (seen[0].method, seen[0].url.path) == ("POST", "/session/token")
+    assert seen[0].headers["X-Kite-Version"] == "3"
+    assert parse_qs(seen[0].content.decode()) == {
+        "api_key": ["key"],
+        "request_token": ["req"],
+        "checksum": [hashlib.sha256(b"keyreqsec").hexdigest()],
+    }
+
+
+@pytest.mark.parametrize(
+    ("response", "exc"),
+    [
+        (httpx.Response(403, json={"message": "expired"}), AuthError),
+        (httpx.Response(200, text="not json"), MarketDataError),
+        (httpx.Response(200, json={"data": {}}), MarketDataError),
+        (httpx.Response(200, json={"data": {"access_token": "a\nB=1"}}), MarketDataError),
+    ],
+)
+def test_exchange_failures_are_reported(response: httpx.Response, exc: type[Exception]) -> None:
+    with pytest.raises(exc):
+        exchange_request_token("k", "s", "r", transport=httpx.MockTransport(lambda r: response))
+
+
+def test_exchange_network_failure() -> None:
+    def boom(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(MarketDataError, match="ConnectError"):
+        exchange_request_token("k", "s", "r", transport=httpx.MockTransport(boom))

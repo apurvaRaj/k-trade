@@ -1,5 +1,6 @@
 # NSE capital-market (equity) trading calendar. Weekdays are NORMAL sessions (09:15-15:30 IST
-# continuous trading) unless listed here; weekends are closed unless listed as a session.
+# continuous trading, changed per stock group by close_rules below) unless listed here;
+# weekends are closed unless listed as a session.
 #
 # Source: NSE "Trading holidays for the calendar year" circulars (capital market segment) and
 # later NSE notices for added holidays and special sessions. `verified` names how each year was
@@ -9,7 +10,37 @@
 # breaks: market-wide intervals inside a special session with no trading; the sync writes
 # them to market_halts so the completeness report does not count them as missing.
 
+# close_rules: dated changes to the continuous-trading close of NORMAL sessions for a stock
+# group, from NSE's closing auction session (CAS). Group FO: cash stocks with derivatives
+# contracts (the CAS-eligible stocks); group ALL: every other cash stock, which keeps
+# normal_hours. `auction` is the CAS window after continuous trading; no 1-minute bars are
+# expected in it (Kite serves none), and the closing price comes from it. Special and Muhurat
+# sessions keep their listed hours: NSE sets their auction offsets separately (not modelled).
+# Checked against the first real Kite download: F&O stocks' last bar is 15:14 (360 bars) from
+# 3 Aug to 4 Dec 2026, and 15:29 (375 bars) before and from 7 Dec 2026.
+
 normal_hours: {open: "09:15", close: "15:30"}
+
+close_rules:
+  - group: FO
+    from: 2026-08-03
+    to: 2026-12-04
+    close: "15:15"
+    auction: ["15:15", "15:35"]
+    source: >-
+      CAS phase 1. SEBI circular of 16 Jan 2026 (closing auction framework); NSE circular
+      NSE/CMTR/73362 of 18 Mar 2026 (CAS operational guidelines, as cited by brokers);
+      continuous trading to 15:15, CAS 15:15-15:35 (transition 15:15-15:20, order entry
+      15:20-15:30 with random close 15:28-15:30, matching from 15:30); non-F&O stocks unchanged
+  - group: FO
+    from: 2026-12-07
+    close: "15:30"
+    auction: ["15:30", "15:40"]
+    source: >-
+      CAS revision. SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 Oct 2026; NSE
+      cash-segment circular of 3 Dec 2026: continuous trading to 15:30, CAS 15:30-15:40 (order
+      entry 15:31, random close 15:38-15:40); stock F&O to 15:45; post-close 15:50-16:00.
+      NSE circular number not yet recorded here: check it on nseindia.com
 
 years:
   2023:

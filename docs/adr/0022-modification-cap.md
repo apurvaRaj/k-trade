@@ -1,4 +1,4 @@
-# ADR-021: Kite's 25-modification cap: count, keep headroom, replace the stop
+# ADR-022: Kite's 25-modification cap: count, keep headroom, replace the stop
 
 - Status: Accepted for review (12 Dec 2026, M4)
 - Source: Kite Connect order API (at most 25 modifications per order); ADR-0014; M4 plan
