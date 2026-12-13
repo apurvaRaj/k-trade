@@ -22,6 +22,7 @@ from decimal import Decimal
 from sqlalchemy import Connection, Engine, func, select
 
 from algot.backtest.dataset import DayEvidence, InstrumentMeta
+from algot.backtest.session import last_bar_start
 from algot.clock import IST
 from algot.domain.ticks import to_paise
 from algot.domain.types import Bar, DailyBar
@@ -157,7 +158,8 @@ class DbDataset:
         prev = self._prev_session(day)
         locked = None
         if prev is not None and token in self._locks:
-            close_at = datetime.combine(prev, time(15, 29), tzinfo=IST)
+            last = last_bar_start(prev, None if fo is None else _covers(fo, prev))
+            close_at = datetime.combine(prev, last, tzinfo=IST)
             locked = any(s <= close_at < e for s, e in self._locks[token])
         meta = self._meta.get(token)
         comp = self._compliance

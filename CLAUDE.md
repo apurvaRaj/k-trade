@@ -33,8 +33,8 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
    representable in the schema (ADR-0007).
 8. **Architecture changes go through new ADRs** in `docs/adr/`. An accepted ADR is
    superseded, never edited in substance. Do not rewrite the approved baseline.
-9. **The M0 research spec v1.0 is frozen.** Any change to a rule or frozen value creates
-   spec v1.1 (or later) and re-runs affected backtests. The holdout is spent once per
+9. **The M0 research spec v1.1 is frozen** (approved 13 Dec 2026; v1.0 kept as the record).
+   Any change to a rule or frozen value creates spec v1.2 (or later) and re-runs affected backtests. The holdout is spent once per
    strategy family and can never be re-tested on that period.
 10. **Secrets never in code, git, logs or chat.** See "Secrets" below.
 
@@ -43,7 +43,8 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
 1. [AlgoT v2.1.1 Approval Addendum](https://claude.ai/artifact/L5azDigSwwUhsy67QofVhf)
    (approved 7 Dec 2026; wins over v2.1)
 2. [AlgoT System Architecture Proposal v2.1](https://claude.ai/artifact/5zG22LL5HJtiYeuFeE39Gz)
-3. [docs/research/m0-research-spec.md](docs/research/m0-research-spec.md) (frozen v1.0)
+3. [docs/research/m0-research-spec-v1.1.md](docs/research/m0-research-spec-v1.1.md) (frozen v1.1,
+   approved 13 Dec 2026; supersedes [v1.0](docs/research/m0-research-spec.md))
 4. ADRs in [docs/adr/](docs/adr/README.md), which amend the above from 0016 onward
 
 Where things live:

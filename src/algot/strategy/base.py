@@ -11,9 +11,9 @@ from typing import Protocol
 from algot.domain.types import Bar, EntryProposal, Side
 from algot.marketdata.bars import UNUSABLE
 
-SPEC_VERSION = "1.0"
+SPEC_VERSION = "1.1"
 SESSION_OPEN = time(9, 15)
-SESSION_BARS = 375  # 09:15 to 15:29 bar starts
+SESSION_BARS = 375  # 09:15 to 15:29 bar starts; the longest session (spec v1.1 section 2)
 
 # Frozen common values (spec section 9.2).
 ENTRY_CHASE = 0.001

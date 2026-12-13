@@ -236,11 +236,10 @@ keep their listed hours: NSE sets their auction offsets separately, and they are
    `SESSION_BARS`, the prior-close lock check in `backtest/db.py`). For F&O stocks in the window
    the last bar is 15:14, and RVOL's 95% session-completeness rule passes at 360/375 only by a
    small margin. Not changed here; it follows the decision in item 1.
-5. **Code follow-ups for spec v1.1** (not in this PR; needed before any real-data run):
-   `strategy/base.py` `SESSION_BARS` (375) and `backtest/runner.py` loop over a fixed 375-bar
-   day and `AUTO_SQUARE_OFF_IDX` (15:25); `backtest/db.py` checks a prior-close lock at a fixed
-   15:29; `SPEC_VERSION` stays "1.0" until these follow the calendar, then becomes "1.1".
-   The synthetic golden tests use 2025 dates and should not change.
+5. **Code follow-ups for spec v1.1: done** (v1.1 approved 13 Dec 2026). `backtest/session.py`
+   gives each instrument-day's session length from the calendar; RVOL completeness uses it,
+   the prior-close lock check uses the session's last bar, a session closing before 15:25 is
+   squared off at its last bar, and `SPEC_VERSION` is "1.1". Golden hashes unchanged.
 6. **Record the NSE circular number** for the 7 Dec change (3 Dec 2026, cash segment) in
    `nse_calendar.yaml`; it came from news reports, not the NSE page itself.
 

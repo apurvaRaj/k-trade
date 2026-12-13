@@ -205,4 +205,9 @@ def test_cumulative_volume() -> None:
     assert cumulative_volume(flat_day(1.0, v=2)[:300]) is None
     late = [*flat_day(1.0, v=2), bar(380, 1.0)]
     assert cumulative_volume(late) is None
+    # Spec v1.1: an F&O stock's 360-bar session in the closing-auction window is complete,
+    # and a bar after its close voids it.
+    assert cumulative_volume(flat_day(1.0, v=2, n=360), 360) is not None
+    assert cumulative_volume(flat_day(1.0, v=2), 360) is None
+    assert cumulative_volume(flat_day(1.0, v=2, n=340), 360) is None
     assert INDEX  # the index never enters the universe (no daily bars given here)

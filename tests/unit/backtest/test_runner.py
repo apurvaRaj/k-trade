@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, datetime, time
 
 import pytest
@@ -82,10 +83,12 @@ def run_day(
     limits: DailyLimits | None = None,
     contexts: dict[int, InstrumentDay] | None = None,
     side: Side = Side.LONG,
+    session_bars: int = SESSION_BARS,
 ) -> RunResult:
     uni = DayUniverse(DAY)
     for tok in bars:
-        uni.members[tok] = member((contexts or {}).get(tok, ctx(tok)), Bucket.A)
+        m = member((contexts or {}).get(tok, ctx(tok)), Bucket.A)
+        uni.members[tok] = replace(m, session_bars=session_bars)
     by_idx: list[dict[int, Bar]] = [{} for _ in range(SESSION_BARS)]
     for tok, bs in bars.items():
         for b in bs:
@@ -167,6 +170,21 @@ def test_flatten_and_auto_square_off_on_a_locked_stock() -> None:
         all_day[i] = bar(i, 800.0, 800.0, 800.0, 800.0)
     r3 = run_day({1: all_day}, {30: [p]}, contexts={1: c})
     assert r3.trades[0].exit_reason is ExitReason.UNCLOSED
+
+
+def test_session_closing_before_1525_is_squared_off_at_its_last_bar() -> None:
+    """Spec v1.1 section 8.2: F&O stocks closed at 15:15 from 3 Aug to 4 Dec 2026."""
+    c = ctx(1, band=(800.0, 1200.0))
+    p = prop(time_exit=time(15, 20))
+    locked = flat_day(1000.0, n=360)  # last bar 15:14
+    for i in range(285, 360):
+        locked[i] = bar(i, 800.0, 800.0, 800.0, 800.0)
+    r = run_day({1: locked}, {30: [p]}, contexts={1: c}, session_bars=360)
+    t = r.trades[0]
+    assert t.exit_reason is ExitReason.AUTO_SQUARE_OFF
+    assert t.exit_ts == ts(DAY, 359)  # the 15:14 bar
+    assert t.exit_price < 800.0  # its close less half-spread and stop slippage
+    assert 59 < t.charges < 2 * 59  # Rs 50 + GST charged once
 
 
 def test_gapped_stop_converts_to_marketable_exit() -> None:

@@ -40,7 +40,7 @@ ENTRY_TTL_BARS = 2
 ORDER_DELAY = timedelta(seconds=3)  # 2 s bar-close delay + 1 s latency
 ENTRY_WINDOW = (time(9, 20), time(14, 45))
 FLATTEN_AT = time(15, 10)
-AUTO_SQUARE_OFF_IDX = 370  # bar starting 15:25, Zerodha's MIS auto square-off
+AUTO_SQUARE_OFF_IDX = 370  # bar starting 15:25, Zerodha's MIS auto square-off (normal session)
 
 
 class ExitReason(StrEnum):
@@ -534,6 +534,8 @@ class DayRunner:
         for pos in sorted(self.positions, key=lambda x: x.seq):
             if pos.open_qty <= 0 or pos.reason is ExitReason.AUTO_SQUARE_OFF:
                 continue
+            if pos.entry.member.session_bars <= idx:
+                continue  # session already closed (spec v1.1): squared off at day end
             pos.reason = ExitReason.AUTO_SQUARE_OFF
             pos.pending_exit_from = idx
             pos.pending_stop_costs = True
@@ -555,7 +557,13 @@ class DayRunner:
                 pos.entry.member.bucket, bar.close, ctx.tick, short=side is Side.SHORT
             )
             price = bar.close - cost if side is Side.LONG else bar.close + cost
-            pos.reason = ExitReason.UNCLOSED
+            if pos.entry.member.session_bars <= AUTO_SQUARE_OFF_IDX:
+                # Spec v1.1 section 8.2: the session closed before Zerodha's 15:25 square-off
+                # (F&O stocks, 3 Aug to 4 Dec 2026), so the broker squares off at the last bar.
+                pos.reason = ExitReason.AUTO_SQUARE_OFF
+                pos.extra_charges += self.model.schedule.auto_square_off_charge()
+            else:
+                pos.reason = ExitReason.UNCLOSED
             self._on_exit_fill(pos, Fill(pos.open_qty, price), bar)
 
 

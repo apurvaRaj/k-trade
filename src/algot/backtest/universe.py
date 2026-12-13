@@ -15,6 +15,7 @@ from datetime import date
 from enum import StrEnum
 
 from algot.backtest.dataset import Dataset, DayEvidence
+from algot.backtest.session import session_bars
 from algot.domain.types import Bar, DailyBar, Label
 from algot.risk.costs import Bucket, bucket_for
 from algot.strategy.base import (
@@ -63,6 +64,7 @@ class Member:
     bucket: Bucket
     mdtv: float
     labels: dict[str, Label]
+    session_bars: int = SESSION_BARS  # spec v1.1: 360 for F&O stocks, 3 Aug to 4 Dec 2026
 
     @property
     def verified(self) -> bool:
@@ -91,22 +93,23 @@ def wilder_atr(daily: Sequence[DailyBar], period: int = ATR_PERIOD) -> float | N
     return atr
 
 
-def cumulative_volume(bars: Sequence[Bar]) -> list[int] | None:
+def cumulative_volume(bars: Sequence[Bar], n_bars: int = SESSION_BARS) -> list[int] | None:
     """Cumulative volume per bar index for a complete session, else None.
 
     Complete (interpretation of spec section 2, "complete data"): no bar carries an unusable
     flag and at least 95% of the session's minutes have a bar. Kite omits minutes without
-    trades, so a missing minute adds no volume rather than voiding the session.
+    trades, so a missing minute adds no volume rather than voiding the session. ``n_bars`` is
+    the session's length (spec v1.1 section 2); a bar at or after it voids the session.
     """
     present = 0
     vols = [0] * SESSION_BARS
     for b in bars:
         i = bar_index(b.ts)
-        if not 0 <= i < SESSION_BARS or not usable(b):
+        if not 0 <= i < n_bars or not usable(b):
             return None
         vols[i] = b.volume
         present += 1
-    if present < RVOL_SESSION_MIN_BARS * SESSION_BARS:
+    if present < RVOL_SESSION_MIN_BARS * n_bars:
         return None
     return list(itertools.accumulate(vols))
 
@@ -154,7 +157,8 @@ class UniverseBuilder:
         known = {d for d, _ in cache}
         for d in prior:
             if d not in known:
-                cache.append((d, cumulative_volume(self.ds.minute_bars(token, d))))
+                n = session_bars(d, self.ds.evidence(token, d).fo_member)
+                cache.append((d, cumulative_volume(self.ds.minute_bars(token, d), n)))
         wanted = set(prior)
         complete = [c for d, c in cache if d in wanted and c is not None]
         if len(complete) < RVOL_MIN_SESSIONS:
@@ -274,7 +278,13 @@ class UniverseBuilder:
                 band_high=band_high,
                 short_eligible=True,  # proxy: F&O-eligible => MIS short-eligible (estimated)
             )
-            uni.members[token] = Member(ctx=ctx, bucket=bucket, mdtv=mdtv, labels=labels)
+            uni.members[token] = Member(
+                ctx=ctx,
+                bucket=bucket,
+                mdtv=mdtv,
+                labels=labels,
+                session_bars=session_bars(day, ev.fo_member),
+            )
         return uni
 
 
