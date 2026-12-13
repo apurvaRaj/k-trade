@@ -84,7 +84,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT (docs/oms.md point 16). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
 | PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
 | PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
-| PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D3, D4, D8 |
+| PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain) |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | `paper.record_ticks` stays false until Raj answers the Zerodha question in the decisions table (oms.md point 6). Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal; the engine container has no `data/` mount |

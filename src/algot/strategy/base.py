@@ -63,6 +63,7 @@ class InstrumentDay:
     band_low: float
     band_high: float
     short_eligible: bool
+    band_fixed: bool = False  # a FIXED NSE band; "No Band" (dynamic) stocks have no hard limit
 
     @property
     def tick(self) -> float:

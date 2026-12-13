@@ -155,3 +155,43 @@ async def test_refusals() -> None:
     b0.on_ticks(_tick("100", 0))
     await b0.place(_req(tt="SELL", limit="99"))
     assert b0.on_ticks(_tick("100", 100))[0].price == Decimal("100")
+
+
+# ---------------------------------------------------------------- D3 price bands, D4 margin
+
+BAND = (Decimal("90"), Decimal("110"))
+
+
+async def test_order_outside_band_is_rejected() -> None:
+    b = _broker(bands={TOKEN: BAND})
+    with pytest.raises(BrokerRejected, match="circuit"):
+        await b.place(_req(limit="110.05"))
+    with pytest.raises(BrokerRejected, match="circuit"):
+        await b.place(_req("SELL", "SL", limit="89.95", trigger="95", tag="SBBBB"))
+    await b.place(_req(limit="110"))  # on the limit is allowed
+
+
+async def test_no_fill_while_locked_at_band_limit() -> None:
+    b = _broker(bands={TOKEN: BAND})
+    await b.place(_req(limit="110"))
+    b.on_ticks(_tick("110", 1000))
+    assert b.on_ticks(_tick("110", 2000, ask="110")) == []
+    assert len(b.on_ticks(_tick("109.5", 3000, ask="109.5"))) == 1
+
+
+async def test_margin_rejects_entry_beyond_capital() -> None:
+    b = _broker(margin_capital=Decimal("1000"))
+    with pytest.raises(BrokerRejected, match="Insufficient funds"):
+        await b.place(_req(qty=11, limit="100"))
+    await b.place(_req(qty=10, limit="100"))  # exactly 1x
+    with pytest.raises(BrokerRejected, match="Insufficient funds"):
+        await b.place(_req("SELL", qty=1, limit="100", tag="SBBBB"))  # second entry, short side
+
+
+async def test_exit_needs_no_margin() -> None:
+    b = _broker(margin_capital=Decimal("1000"), volume_cap_pct=Decimal("100"))
+    await b.place(_req(qty=10, limit="100"))
+    b.on_ticks(_tick("99", 0, ask="99"))
+    assert b.on_ticks(_tick("99", 1000, ask="99"))
+    await b.place(_req("SELL", "SL", qty=10, limit="90", trigger="95", tag="SBBBB"))
+    await b.place(_req("SELL", qty=10, limit="101", tag="SCCCC"))

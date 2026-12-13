@@ -40,6 +40,7 @@ from algot.broker.marketdata import (
 from algot.broker.paper import PaperBroker
 from algot.clock import IST, SimClock
 from algot.domain.types import Bar
+from algot.engine.bands import exchange_band_limits
 from algot.engine.session import SessionPlan, TradingSession, plan_session
 from algot.marketdata.bars import BarBuilder
 from algot.marketdata.live import LiveBarService
@@ -213,6 +214,8 @@ async def run_replay_day(
         now=clock.now,
         slippage_ticks=cfg.paper.slippage_ticks,
         volume_cap_pct=cfg.paper.volume_cap_pct,
+        bands=exchange_band_limits(universe.members),
+        margin_capital=cfg.capital.capital_inr * cfg.capital.leverage,
     )
     instruments = {
         t: InstrumentRef(t, "NSE", m.ctx.symbol, ticks[t]) for t, m in universe.members.items()
@@ -231,6 +234,7 @@ async def run_replay_day(
         gate=no_gate,  # a replay holds no engine lock and reaches no broker
         now=clock.now,
         tag_salt=str(run_id),  # replays of one day never share order identities
+        band_limits=exchange_band_limits(universe.members),
     )
     builder = BarBuilder(
         plan.open_at,

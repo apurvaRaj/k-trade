@@ -276,6 +276,7 @@ class UniverseBuilder:
                 rvol_baseline=self.rvol_baseline(token, day, prior),
                 band_low=band_low,
                 band_high=band_high,
+                band_fixed=ev.band_kind == "FIXED",
                 short_eligible=True,  # proxy: F&O-eligible => MIS short-eligible (estimated)
             )
             uni.members[token] = Member(

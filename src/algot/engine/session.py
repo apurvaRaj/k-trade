@@ -45,6 +45,7 @@ from algot.backtest.universe import DayUniverse, Member
 from algot.broker.marketdata import FeedEvent, FeedTicks
 from algot.broker.paper import PaperBroker
 from algot.domain.types import Bar, EntryProposal, Side
+from algot.engine.bands import band_limit
 from algot.marketdata.bars import Bar as LiveBar
 from algot.marketdata.live import LiveBarService
 from algot.oms import store
@@ -441,6 +442,9 @@ class TradingSession:
         else:  # past the ladder: the circuit band, never beyond it
             raw = Decimal(str(pos.member.ctx.band_low if long else pos.member.ctx.band_high))
         price = _round(raw, tick, up=not long)
+        limits = band_limit(pos.member)  # FIXED bands only, rounded inward to the tick
+        if limits is not None:
+            price = min(max(price, limits[0]), limits[1])
         return price if price > 0 else tick
 
     async def _start_exit(self, pos: _Open, reason: str) -> None:
