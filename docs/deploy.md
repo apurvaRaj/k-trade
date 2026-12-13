@@ -78,8 +78,11 @@ over 09:15 to 15:30: about 4 million frames of about 184 bytes, so **roughly 0.7
 day as NDJSON** (base64 inflates it by a third) and **about 0.2 to 0.4 GB gzipped**. This is a
 calculation, not a measurement: check the first day's file size and update this section.
 
-- The engine gzips finished day files (`YYYYMMDD-paper.ndjson.gz`) at the end of the session,
-  and at the next start-up for any file a crash left behind.
+- Each engine start writes its own part file (`YYYYMMDD-paper.partN.ndjson`), so a restart
+  never joins a half-written line or overwrites an earlier part. Closed files are gzipped in a
+  worker thread after the day is complete and at the next start-up (about 40 s per GB; never
+  while trading, and never replacing an existing `.gz`). Replay reads `.gz` and ignores one
+  half-written last line.
 - `paper.record_min_free_gb` (default 2): at start-up the recorder is not started below this
   free space; during the session free space is checked about every 1000 writes. When it
   falls under the limit, or a write fails, recording stops, a CRITICAL alert

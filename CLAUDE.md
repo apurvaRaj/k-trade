@@ -87,7 +87,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D3, D4, D8 |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | `paper.record_ticks` stays false until Raj answers the Zerodha question in the decisions table (oms.md point 6). Nifty 500 point-in-time membership has no source |
-| KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal; (the engine now has a `data/` mount for tick recordings, still off) |
+| KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
 | KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
 
 Verification on `main` 1c22ddd, 13 Dec 2026: ruff format and check, mypy --strict (85 files),

@@ -62,6 +62,7 @@ from algot.marketdata.live import (
     LiveBarService,
     TickRecorder,
     compress_finished_recordings,
+    next_part_path,
     session_until,
 )
 from algot.oms import store
@@ -291,6 +292,21 @@ class TradingDaemon:
                 body=body,
             )
 
+    @staticmethod
+    def _ticks_dir(cfg: Any) -> Path:
+        data_dir = Path(cfg.market_data.data_dir)
+        if not data_dir.is_absolute():
+            data_dir = REPO_ROOT / data_dir
+        return data_dir / "ticks"
+
+    @staticmethod
+    async def _compress_recordings(ticks_dir: Path) -> None:
+        """Gzip closed recordings in a worker thread; a failure never reaches trading."""
+        try:
+            await asyncio.to_thread(compress_finished_recordings, ticks_dir)
+        except Exception:
+            log.exception("tick recording compression failed")
+
     def _tick_recorder(self, cfg: Any, day: date) -> TickRecorder | None:
         """Raw tick recorder, or None when off or the disk is already low. Never raises."""
         if not cfg.paper.record_ticks:
@@ -307,18 +323,14 @@ class TradingDaemon:
             )
 
         try:
-            data_dir = Path(cfg.market_data.data_dir)
-            if not data_dir.is_absolute():
-                data_dir = REPO_ROOT / data_dir
-            ticks_dir = data_dir / "ticks"
+            ticks_dir = self._ticks_dir(cfg)
             ticks_dir.mkdir(parents=True, exist_ok=True)
-            today = ticks_dir / f"{day:%Y%m%d}-{self.mode}.ndjson"
-            compress_finished_recordings(ticks_dir, keep=today)
+            today = next_part_path(ticks_dir, day, self.mode)
             free = shutil.disk_usage(ticks_dir).free
             if free < min_free:
                 stopped(f"not started: free disk {free // 2**20} MB is under the minimum")
                 return None
-            return TickRecorder(today, min_free_bytes=min_free, compress=True, on_stop=stopped)
+            return TickRecorder(today, min_free_bytes=min_free, on_stop=stopped)
         except OSError as exc:
             stopped(f"not started: {exc}")
             return None
@@ -469,6 +481,9 @@ class TradingDaemon:
             now=self.clock.now,
         )
         delay = timedelta(seconds=cfg.market_data.bar_close_delay_seconds)
+        ticks_dir = self._ticks_dir(cfg) if cfg.paper.record_ticks else None
+        if ticks_dir is not None:  # earlier days and parts; off the event loop
+            await self._compress_recordings(ticks_dir)
         recorder = self._tick_recorder(cfg, day)
         bars = LiveBarService(
             BarBuilder(plan.open_at, plan.close_at, close_delay=delay),
@@ -564,6 +579,8 @@ class TradingDaemon:
                     f"{summary['open_positions']} open, reconciliation {eod.outcome}"
                 ),
             )
+        if recorder is not None:  # the day is complete: now the slow gzip, off the loop
+            await self._compress_recordings(recorder.path.parent)
         return DayResult(day, run_id, summary)
 
     async def _pump(

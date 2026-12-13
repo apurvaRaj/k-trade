@@ -187,10 +187,14 @@ def test_events_without_exchange_time_are_skipped() -> None:
 
 def test_recorder_compresses_on_close_and_replays_gz(tmp_path: Path) -> None:
     path = tmp_path / "ticks" / "20261214-paper.ndjson"
-    rec = TickRecorder(path, compress=True)
+    rec = TickRecorder(path)
     for ev in _session_events():
         rec.write(ev)
     rec.close()
+    assert path.exists()  # close never compresses: it runs in the trading loop
+    from algot.marketdata.live import compress_recording
+
+    assert compress_recording(path) is not None
     assert not path.exists()
     gz = path.with_name(path.name + ".gz")
     assert gz.exists()
@@ -222,3 +226,53 @@ def test_compress_finished_recordings_skips_today(tmp_path: Path) -> None:
     assert done == [tmp_path / "20261211-paper.ndjson.gz"]
     assert today.exists()
     assert not old.exists()
+
+
+def test_restart_never_overwrites_an_earlier_recording(tmp_path: Path) -> None:
+    from datetime import date
+
+    from algot.marketdata.live import compress_finished_recordings, next_part_path
+
+    day = date(2026, 12, 14)
+    first = next_part_path(tmp_path, day, "paper")
+    first.write_text('{"k":"connected","t":"2026-12-14T09:15:00+05:30"}\n')
+    compress_finished_recordings(tmp_path)
+    second = next_part_path(tmp_path, day, "paper")
+    assert second != first
+    second.write_text("again\n")
+    compress_finished_recordings(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "20261214-paper.part1.ndjson.gz",
+        "20261214-paper.part2.ndjson.gz",
+    ]
+
+
+def test_compress_never_replaces_an_existing_gz(tmp_path: Path) -> None:
+    from algot.marketdata.live import compress_recording
+
+    plain = tmp_path / "a.ndjson"
+    (tmp_path / "a.ndjson.gz").write_bytes(b"earlier")
+    plain.write_text("x\n")
+    assert compress_recording(plain) == tmp_path / "a.ndjson.1.gz"
+    assert (tmp_path / "a.ndjson.gz").read_bytes() == b"earlier"
+
+
+async def test_replay_tolerates_a_truncated_last_line(tmp_path: Path) -> None:
+    path = tmp_path / "ticks" / "t.ndjson"
+    _write_recording(path)
+    full = len([e async for e in RecordedTickFeed(path).events([738561])])
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"t": "2026-12-07T09:2')  # killed mid-write
+    assert len([e async for e in RecordedTickFeed(path).events([738561])]) == full
+
+
+def test_recorder_write_errors_and_callback_errors_never_escape(tmp_path: Path) -> None:
+    def boom(reason: str) -> None:
+        raise RuntimeError("alert failed")
+
+    rec = TickRecorder(tmp_path / "x.ndjson", on_stop=boom)
+    assert rec._fh is not None
+    rec._fh.close()  # the next write raises ValueError, not OSError
+    for ev in _session_events():
+        rec.write(ev)
+    assert rec.stopped_reason is not None

@@ -68,10 +68,14 @@ class RecordedTickFeed:
             text = gzip.decompress(self.path.read_bytes()).decode("utf-8")
         else:
             text = self.path.read_text(encoding="utf-8")
-        for line in text.splitlines():
-            if not line.strip():
-                continue
-            rec = json.loads(line)
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        for i, line in enumerate(lines):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                if i == len(lines) - 1:  # a kill can leave one half-written last line
+                    break
+                raise
             at = datetime.fromisoformat(rec["t"])
             kind = rec["k"]
             if kind == "connected":
