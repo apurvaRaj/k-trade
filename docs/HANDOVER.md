@@ -19,7 +19,7 @@ order**. The next real step is the research gate on real data; the next build st
 | Milestone | Status | Where |
 |---|---|---|
 | M0 Research spec v1.0 | Frozen, signed off by Raj 7 Dec 2026 (PRs #1, #3) | [research/m0-research-spec.md](research/m0-research-spec.md) |
-| M0 Research spec v1.1 | Draft: closing-auction session (Raj chose option A, 13 Dec 2026); awaits sign-off | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
+| M0 Research spec v1.1 | Frozen, approved by Raj 13 Dec 2026 (closing-auction session, option A); code follows it | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
 | M1 Foundation | Merged 7 Dec (PR #2); CI green | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Merged 7 Dec (PR #4) + review answers 10 Dec (PR #5). Real-data gate waits for Kite keys | [marketdata.md](marketdata.md) |
 | M3 Research backtests | Engine merged 11 Dec (PR #6), tested on synthetic data only | [backtest.md](backtest.md) |
@@ -57,9 +57,10 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>. PR #7 branch:
    session"): F&O stocks traded continuously only to 15:15 from 3 Aug to 4 Dec 2026, against
    the frozen "09:15 to 15:30" session. That window lies inside a six-month holdout ending in
    late 2026. **Raj chose option A on 13 Dec 2026** (keep the window, real 15:15 close);
-   spec v1.1 is drafted in `research/m0-research-spec-v1.1.md` (v1.0 kept as the record). Before any real-data run: Raj signs off
-   the v1.1 text, and the code follow-ups in marketdata.md are done (`SPEC_VERSION` "1.1",
-   per-day session bars, prior-close lock time, auto square-off at the group close).
+   **v1.1 approved 13 Dec 2026** ("approve v1.1"; `research/m0-research-spec-v1.1.md`,
+   v1.0 kept as the record) and implemented in the backtest (`SPEC_VERSION` "1.1").
+   Still open: engine times in the window (`flatten_escalate` 15:15, order window end 15:20)
+   and Zerodha's MIS square-off time from 3 Aug to 4 Dec 2026 (spec v1.1 section 13).
 
 ## Blockers (all on Raj)
 

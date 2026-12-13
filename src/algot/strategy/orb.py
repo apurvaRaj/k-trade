@@ -1,4 +1,4 @@
-"""ORB: opening-range breakout on stocks in play (M0 spec v1.0, section 4)."""
+"""ORB: opening-range breakout on stocks in play (M0 spec v1.1, section 4)."""
 
 from __future__ import annotations
 

@@ -53,8 +53,9 @@ sizing, risk checks and new entry orders that act from the next bar.
 2. **ORB first breakout only.** Only the first bar that closes beyond the range is
    evaluated. If the index, band or short-eligibility filter fails on that bar, there is no
    ORB trade in that name that day.
-3. **RVOL "complete" session:** no bar with an unusable flag and at least 95% of the 375
-   minutes present. Kite omits minutes without trades, so a missing minute counts as zero
+3. **RVOL "complete" session:** no bar with an unusable flag and at least 95% of the session's
+   minutes present (360 for F&O stocks from 3 Aug to 4 Dec 2026, spec v1.1). Kite omits
+   minutes without trades, so a missing minute counts as zero
    volume rather than voiding the session.
 4. **Entry trade-through on later bars only.** The execution bar fills only at its open (plus
    costs) inside the limit; "fills at the limit if a later bar trades through it" is applied

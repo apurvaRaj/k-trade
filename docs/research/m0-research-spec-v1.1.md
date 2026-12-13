@@ -1,6 +1,6 @@
 # AlgoT M0 Research Specification v1.1
 
-Status: **v1.1 draft for Raj's review**: the change was decided by Raj on 13 Dec 2026 (option A, section 13); v1.0 was frozen and signed off on 7 Dec 2026 · Date: 13 Dec 2026 · Milestone: M0 · Readable copy: https://claude.ai/artifact/8QnspG39vSNyeKcSW6jGcJ
+Status: **frozen, approved by Raj on 13 Dec 2026** ("approve v1.1"; section 13). Supersedes v1.0 (frozen and signed off 7 Dec 2026, kept unchanged in `m0-research-spec.md`) · Date: 13 Dec 2026 · Milestone: M0 · Readable copy: https://claude.ai/artifact/8QnspG39vSNyeKcSW6jGcJ
 
 This document freezes what M3 will test and how a strategy passes. It implements the M0 row of the architecture roadmap (v2.1, section 10) as amended by the v2.1.1 Approval Addendum. Where this spec and those documents differ, the addendum wins, then v2.1, then this spec; any conflict found later is fixed here by a new spec version.
 
@@ -397,16 +397,18 @@ Why: the first real Kite download showed F&O stocks' last 1-minute bar at 15:14 
 
 Unchanged: every rule, tunable, frozen value, cost, acceptance criterion and paper-gate criterion.
 
-Runs: no strategy has yet been run on real data under v1.0, so no result has to be discarded. All real-data research, walk-forward and holdout runs must be stamped v1.1, and none may start before v1.1 is implemented in code. No holdout has been spent.
+**Approval (Raj, 13 Dec 2026):** "approve v1.1", as drafted. This covers the session-end rule in section 8.2: in the window, a position still open after the 15:14 bar is charged the auto square-off and exits at that bar's close, less half-spread and stop slippage, not at the auction price.
+
+Runs: no strategy has yet been run on real data under v1.0, so no result has to be discarded. All real-data research, walk-forward and holdout runs are stamped v1.1 (`SPEC_VERSION`), and the code follows the calendar for session length, the prior-close lock time and the session-end square-off. No holdout has been spent.
 
 v1.0 stays unchanged in `docs/research/m0-research-spec.md` as the signed-off record. This file is the full text of v1.1.
 
-### Please confirm (Raj) before signing off v1.1
+### Still open
 
-1. **Session-end rule (section 8.2)** is drafted here, not decided. In the window, a position still open after the 15:14 bar is charged the auto square-off and exits at that bar's close, less half-spread and stop slippage. The alternative is to exit at the official auction close.
-2. **Engine times in the window (PR 21 item 3, still open):** `flatten_escalate` 15:15 and the hard order window end 15:20 fall at or after the 15:15 close, inside the auction transition, where continuous orders are not accepted. Zerodha's MIS square-off time between 3 Aug and 4 Dec 2026 needs checking against Zerodha's notices, since this spec cites 15:25. For research this only touches positions the 15:10 flatten failed to close. For paper and live trading nothing changes from 7 Dec, while the 15:30 close holds.
-3. **Backtest code** still assumes 375 bars a day with the last bar at 15:29 (`SESSION_BARS`, `AUTO_SQUARE_OFF_IDX`, and the prior-close lock check in `backtest/db.py`). v1.1 needs these to follow the calendar before any real-data run, and only then does `SPEC_VERSION` become "1.1".
-4. **Re-runs:** none exist to discard (no real-data run yet). After the code follow-up, these runs on real data are all done under v1.1: the completeness report, the research (walk-forward) runs per family and side, the side decision, and the robustness and stress runs, then each family's single holdout. The synthetic golden tests use 2025 dates and 375-bar days, so they should not change.
+1. **Session-end rule (section 8.2): decided** by the approval above.
+2. **Please confirm: engine times in the window (PR 21 item 3, still open):** `flatten_escalate` 15:15 and the hard order window end 15:20 fall at or after the 15:15 close, inside the auction transition, where continuous orders are not accepted. Zerodha's MIS square-off time between 3 Aug and 4 Dec 2026 needs checking against Zerodha's notices, since this spec cites 15:25. For research this only touches positions the 15:10 flatten failed to close. For paper and live trading nothing changes from 7 Dec, while the 15:30 close holds.
+3. **Backtest code: done.** Session length per instrument-day follows the calendar (`backtest/session.py`), the RVOL completeness rule uses that length, the prior-close lock check uses the session's last bar, and a session that closes before 15:25 is squared off at its last bar. `SPEC_VERSION` is "1.1".
+4. **Re-runs:** none exist to discard (no real-data run yet). These runs on real data are all done under v1.1: the completeness report, the research (walk-forward) runs per family and side, the side decision, and the robustness and stress runs, then each family's single holdout. The synthetic golden tests use 2025 dates and 375-bar days, and they did not change.
 
 ## Notes on earlier documents
 
