@@ -6,12 +6,14 @@ readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.14",
+    "fastapi>=0.115",
     "httpx>=0.29.0",
     "psycopg[binary]>=3.2",
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
     "sqlalchemy>=2.0.36",
+    "uvicorn>=0.32",
     "websockets>=17.4",
 ]
 
@@ -114,3 +116,21 @@ name = "Market data never reaches orders, strategies or the engine"
 type = "forbidden"
 source_modules = ["algot.marketdata"]
 forbidden_modules = ["algot.engine", "algot.oms", "algot.strategy", "algot.risk"]
+
+[[tool.importlinter.contracts]]
+name = "The dashboard only reads: no engine, orders, broker, strategy, risk or market-data code"
+type = "forbidden"
+source_modules = ["algot.dashboard"]
+forbidden_modules = [
+    "algot.engine", "algot.oms", "algot.broker", "algot.strategy", "algot.risk",
+    "algot.marketdata", "algot.backtest", "algot.alerts",
+]
+
+[[tool.importlinter.contracts]]
+name = "Nothing imports the dashboard except the CLI"
+type = "forbidden"
+source_modules = [
+    "algot.engine", "algot.oms", "algot.broker", "algot.persistence", "algot.marketdata",
+    "algot.strategy", "algot.risk", "algot.backtest", "algot.alerts", "algot.domain",
+]
+forbidden_modules = ["algot.dashboard"]

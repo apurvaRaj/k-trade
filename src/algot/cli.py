@@ -14,6 +14,9 @@ M2 commands (market data; see docs/marketdata.md):
               --env paper [...]   (docs/compliance.md)
   algot kite login --env paper --token-file FILE      daily Kite login (ADR-0020)
 
+M8 command (read-only dashboard, ADR-0024):
+  algot dashboard serve --env paper [--host 127.0.0.1] [--port 8080]
+
 M4 commands (paper trading; see docs/oms.md):
   algot paper replay --env paper (--synthetic | --recording FILE --day DATE) [...]
   algot engine --env paper                runs the scheduled daily paper session (M4c)
@@ -31,6 +34,7 @@ from pathlib import Path
 from algot.backtest import cli as backtest_cli
 from algot.broker import login_cli
 from algot.broker.marketdata import MarketDataError
+from algot.dashboard import cli as dashboard_cli
 from algot.engine import ops_cli, paper_cli
 from algot.engine.app import ExitCode, run_engine
 from algot.marketdata import cli as data_cli
@@ -63,6 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     backtest_cli.add_parser(sub, common)
     paper_cli.add_parser(sub, common)
     ops_cli.add_parser(sub, common)
+    dashboard_cli.add_parser(sub, common)
     return parser
 
 
@@ -119,6 +124,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _broker_job(lambda: paper_cli.run(args, settings))
     if args.command == "ops":
         return ops_cli.run(args, settings)
+    if args.command == "dashboard":
+        return _broker_job(lambda: dashboard_cli.run(args, settings))
     return run_engine(settings)
 
 
