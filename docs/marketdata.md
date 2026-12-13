@@ -124,6 +124,12 @@ corporate-actions, backfill, completeness, then the compliance loaders (symbol-c
 come before them so renamed symbols resolve). After each new corporate-actions load, run
 repull-adjusted if it reports stale histories.
 
+NSE's archive refuses quick downloads (HTTP 403 after about 490 unpaced requests in the first
+real run), so `fo-membership --download-from` waits 1.5 s between requests
+(`--download-delay` changes it). On a 403 or any other HTTP or network error it stops, keeps
+the files already saved, prints the day it stopped on and builds membership from the files on
+disk; run it again later to resume, since files on disk are skipped.
+
 ## Running the jobs in Docker
 
 `deploy/docker-compose.yml` has a one-off `jobs` service (profile `jobs`, so `up` never starts

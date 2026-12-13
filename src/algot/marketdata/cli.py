@@ -64,6 +64,12 @@ def add_parser(
     p.add_argument("--bhav-dir", type=Path)
     p.add_argument("--download-from", type=date.fromisoformat)
     p.add_argument("--download-to", type=date.fromisoformat)
+    p.add_argument(
+        "--download-delay",
+        type=float,
+        default=fo.DOWNLOAD_DELAY_S,
+        help="seconds between NSE archive requests",
+    )
     p = cmd("symbol-changes", "load NSE's symbol-change list (run before fo-membership)")
     src = p.add_mutually_exclusive_group(required=True)
     src.add_argument("--csv", type=Path)
@@ -205,8 +211,18 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         start = args.download_from
         if start is not None:
             end = args.download_to or today
-            missing = fo.download_bhavcopies(cal.trading_days(start, end), bhav_dir)
-            print(f"bhavcopy: NSE had no file for {len(missing)} trading days")
+            dl = fo.download_bhavcopies(
+                cal.trading_days(start, end), bhav_dir, delay=args.download_delay
+            )
+            print(
+                f"bhavcopy: {dl.downloaded} downloaded, "
+                f"NSE had no file for {len(dl.missing)} trading days"
+            )
+            if dl.stopped is not None:
+                print(
+                    f"bhavcopy: download stopped at {dl.stopped_on} ({dl.stopped}); files so far "
+                    "are kept. Rerun later to resume; membership below uses the files on disk."
+                )
         daily = fo.load_bhavcopy_dir(bhav_dir)
         if not daily:
             print(f"no bhavcopies in {bhav_dir}")

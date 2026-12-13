@@ -97,9 +97,40 @@ def test_download_keeps_files_and_reports_missing_days(tmp_path: Path) -> None:
 
     client = httpx.Client(transport=httpx.MockTransport(handle))
     days = [date(2024, 7, 8), date(2024, 7, 9)]
-    assert fo.download_bhavcopies(days, tmp_path, client=client) == [date(2024, 7, 9)]
-    assert fo.download_bhavcopies(days, tmp_path, client=client) == [date(2024, 7, 9)]
+    first = fo.download_bhavcopies(days, tmp_path, client=client, delay=0)
+    assert first == fo.DownloadResult(1, [date(2024, 7, 9)])
+    again = fo.download_bhavcopies(days, tmp_path, client=client, delay=0)
+    assert again == fo.DownloadResult(0, [date(2024, 7, 9)])
     assert fo.load_bhavcopy_dir(tmp_path) == {date(2024, 7, 8): {"RELIANCE"}}
+
+
+def test_download_is_paced_and_stops_on_refusal_keeping_progress(tmp_path: Path) -> None:
+    days = [date(2024, 7, 8), date(2024, 7, 10), date(2024, 7, 11), date(2024, 7, 12)]
+    (tmp_path / "fo_20240708.zip").write_bytes(_zip(UDIFF))  # already on disk: no request
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        if "20240711" in str(req.url):
+            return httpx.Response(403)
+        return httpx.Response(200, content=_zip(UDIFF))
+
+    sleeps: list[float] = []
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    res = fo.download_bhavcopies(days, tmp_path, client=client, delay=2.0, sleep=sleeps.append)
+    assert res == fo.DownloadResult(1, [], "HTTP 403", date(2024, 7, 11))
+    assert sleeps == [2.0]  # one pause, between the two requests made
+    assert (tmp_path / "fo_20240710.zip").exists()
+    assert not (tmp_path / "fo_20240712.zip").exists()
+
+
+def test_download_stops_on_network_error(tmp_path: Path) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("reset", request=req)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    res = fo.download_bhavcopies([date(2024, 7, 8)], tmp_path, client=client, delay=0)
+    assert res.downloaded == 0
+    assert res.stopped == "ConnectError: reset"
+    assert res.stopped_on == date(2024, 7, 8)
 
 
 # ---------------------------------------------------------------- corporate actions

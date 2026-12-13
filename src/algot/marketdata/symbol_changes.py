@@ -2,8 +2,9 @@
 
 Source: NSE's published symbol-change list (``symbolchange.csv`` in the equities archive),
 one row per change: company name, old symbol, new symbol, date the new symbol applies from.
-Some copies have a header (SM_NAME, SM_KEY_SYMBOL, SM_NEW_SYMBOL, SM_APPLICABLE_FROM), some
-do not; both are read.
+Some copies have a header (the live file: NAME OF THE COMPANY, OLD SYMBOL, NEW SYMBOL,
+EFFECTIVE DATE; older copies: SM_NAME, SM_KEY_SYMBOL, SM_NEW_SYMBOL, SM_APPLICABLE_FROM),
+some do not; all three are read.
 
 Resolution is point-in-time, because NSE reuses symbols: a symbol seen on day ``d`` follows a
 change only if the change applies on or after ``d``, and the new symbol then follows only changes
@@ -31,6 +32,12 @@ from algot.persistence.models import SymbolChange, table_of
 
 SYMBOL_CHANGE_URL = "https://nsearchives.nseindia.com/content/equities/symbolchange.csv"
 _DATE_FORMATS = ("%d-%b-%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y")
+# Known header rows as (name, old symbol, new symbol, effective date). The live file on
+# nsearchives (seen Dec 2026) uses the plain-English one; older copies use the SM_* one.
+_HEADERS = (
+    ("SM_NAME", "SM_KEY_SYMBOL", "SM_NEW_SYMBOL", "SM_APPLICABLE_FROM"),
+    ("NAME OF THE COMPANY", "OLD SYMBOL", "NEW SYMBOL", "EFFECTIVE DATE"),
+)
 
 
 class SymbolChangeError(Exception):
@@ -60,16 +67,13 @@ def parse_symbol_change_csv(text: str) -> list[Change]:
     rows = [r for r in csv.reader(io.StringIO(text.lstrip("﻿"))) if any(c.strip() for c in r)]
     if not rows:
         return []
-    header = [c.strip().upper() for c in rows[0]]
-    if "SM_KEY_SYMBOL" in header:
-        idx = {k: header.index(k) for k in ("SM_KEY_SYMBOL", "SM_NEW_SYMBOL", "SM_APPLICABLE_FROM")}
-        name_i = header.index("SM_NAME") if "SM_NAME" in header else None
+    header = [" ".join(c.split()).upper() for c in rows[0]]
+    cols = next((c for c in _HEADERS if c[1] in header and c[2] in header and c[3] in header), None)
+    if cols is not None:
+        name_col, old_col, new_col, date_col = cols
+        name_i = header.index(name_col) if name_col in header else None
+        old_i, new_i, date_i = header.index(old_col), header.index(new_col), header.index(date_col)
         body = rows[1:]
-        old_i, new_i, date_i = (
-            idx["SM_KEY_SYMBOL"],
-            idx["SM_NEW_SYMBOL"],
-            idx["SM_APPLICABLE_FROM"],
-        )
     else:
         name_i, old_i, new_i, date_i = 0, 1, 2, 3
         body = rows
