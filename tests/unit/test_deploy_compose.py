@@ -49,3 +49,22 @@ def test_engine_mounts_kite_folder_read_only_where_the_token_file_is_read() -> N
 def test_jobs_service_shares_the_same_kite_folder() -> None:
     jobs = _services()["jobs"]
     assert "${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite" in jobs["volumes"]
+
+
+SYSTEMD = ROOT / "deploy" / "systemd"
+
+
+def _unit(name: str) -> str:
+    return (SYSTEMD / name).read_text(encoding="utf-8")
+
+
+def test_preopen_timer_runs_the_nse_part_at_0835_ist() -> None:
+    assert "OnCalendar=*-*-* 08:35:00 Asia/Kolkata" in _unit("algot-preopen-nse.timer")
+    assert "ExecStart=@REPO@/deploy/preopen.sh --nse" in _unit("algot-preopen-nse.service")
+
+
+def test_kite_part_watches_the_token_file_the_engine_reads() -> None:
+    # Host side of the kite/ mount plus the file name of paper.kite_session_file.
+    name = Path(PaperBrokerConfig().kite_session_file).name
+    assert f"PathChanged=@HOST_DIR@/kite/{name}" in _unit("algot-preopen-kite.path")
+    assert "ExecStart=@REPO@/deploy/preopen.sh --kite" in _unit("algot-preopen-kite.service")

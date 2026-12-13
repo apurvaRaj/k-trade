@@ -14,21 +14,31 @@
 #   7. backfill          P to P            previous session's 1-minute candles, all F&O members
 #   8. compliance-coverage D to D          report; exits 1 while D still lacks evidence
 #
-# Steps 1-5 use public NSE files only. Steps 6-7 need today's Kite login, so run this after
+# Steps 1-5 use public NSE files only. Steps 6-7 need today's Kite login:
 #   algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env
-# and before 09:00 IST. Every step is safe to re-run. Run on the VPS (NSE refuses most cloud
-# addresses), from anywhere:
+# Every step is safe to re-run. Run on the VPS (NSE refuses most cloud addresses):
 #
-#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh            # day D = today in IST
-#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh 2026-12-14 # an explicit day
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh                   # all steps, D = today (IST)
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh --nse             # steps 1-5 and 8
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh --kite            # steps 6-8
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh --all 2026-12-14  # an explicit day
+#
+# deploy/systemd/ runs --nse at 08:35 IST and --kite when the token file changes; the login
+# itself stays manual.
 #
 # Exit status: 0 when every step passed, 1 when any step failed (the rest still run, so one
-# NSE outage does not block the Kite steps), 2 when the Kite login from today is missing.
+# NSE outage does not block the Kite steps), 2 when the Kite steps were asked for and there
+# is no Kite login from today, 64 on a bad argument.
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 compose=(docker compose -f "$here/docker-compose.yml")
 env_name="${ALGOT_PREOPEN_ENV:-paper}"
+mode=all
+case "${1:-}" in
+  --all | --nse | --kite) mode="${1#--}"; shift ;;
+  -*) echo "usage: $0 [--all|--nse|--kite] [YYYY-MM-DD]" >&2; exit 64 ;;
+esac
 day="${1:-$(TZ=Asia/Kolkata date +%F)}"
 
 run_job() { "${compose[@]}" run --rm -T jobs "$@"; }
@@ -61,7 +71,7 @@ if [[ "$prev" == "closed" ]]; then
   echo "preopen: $day is not an F&O trading day; nothing to do"
   exit 0
 fi
-echo "preopen: day $day, previous session $prev, Kite login from today: $token"
+echo "preopen: $mode for day $day, previous session $prev, Kite login from today: $token"
 
 failed=()
 step() {
@@ -72,20 +82,24 @@ step() {
   fi
 }
 
-step calendar-sync           data calendar-sync --env "$env_name"
-step compliance-ban          data compliance-ban --env "$env_name" --download-from "$day" --download-to "$day"
-step compliance-bands        data compliance-bands --env "$env_name" --download-from "$prev" --download-to "$prev"
-step compliance-surveillance data compliance-surveillance --env "$env_name" --download
-step fo-membership           data fo-membership --env "$env_name" --download-from "$prev" --download-to "$prev"
-
-if [[ "$token" != "token" ]]; then
-  echo "preopen: no Kite login from today in kite/kite-token.env. Log in, then run this again:" >&2
-  echo "  docker compose -f deploy/docker-compose.yml run --rm jobs kite login --env $env_name --token-file /app/var/kite/kite-token.env" >&2
-  exit 2
+if [[ "$mode" != kite ]]; then
+  step calendar-sync           data calendar-sync --env "$env_name"
+  step compliance-ban          data compliance-ban --env "$env_name" --download-from "$day" --download-to "$day"
+  step compliance-bands        data compliance-bands --env "$env_name" --download-from "$prev" --download-to "$prev"
+  step compliance-surveillance data compliance-surveillance --env "$env_name" --download
+  step fo-membership           data fo-membership --env "$env_name" --download-from "$prev" --download-to "$prev"
 fi
 
-step instruments-sync        data instruments-sync --env "$env_name" --date "$day"
-step backfill                data backfill --env "$env_name" --from "$prev" --to "$prev"
+if [[ "$mode" != nse ]]; then
+  if [[ "$token" != "token" ]]; then
+    echo "preopen: no Kite login from today in kite/kite-token.env. Log in, then run this again:" >&2
+    echo "  docker compose -f deploy/docker-compose.yml run --rm jobs kite login --env $env_name --token-file /app/var/kite/kite-token.env" >&2
+    exit 2
+  fi
+  step instruments-sync        data instruments-sync --env "$env_name" --date "$day"
+  step backfill                data backfill --env "$env_name" --from "$prev" --to "$prev"
+fi
+
 step compliance-coverage     data compliance-coverage --env "$env_name" --from "$day" --to "$day"
 
 if ((${#failed[@]})); then

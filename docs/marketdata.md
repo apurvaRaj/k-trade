@@ -176,21 +176,31 @@ algot-jobs data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
 ### Every trading morning (paper engine)
 
 The server starts at 08:30 IST; the engine builds the day's universe at 09:00 and fails closed
-on anything missing. Between the two, by hand:
+on anything missing. The data is loaded by `deploy/preopen.sh`, run by systemd; the Kite login
+stays manual:
+
+| When | What | Unit |
+|---|---|---|
+| 08:35 IST (or at boot, if later) | `preopen.sh --nse`: calendar, ban list for D, price bands dated P (they apply to D), today's ASM/GSM, F&O membership from P's bhavcopy, coverage report | `algot-preopen-nse.timer` |
+| after 08:30, by hand | `algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env` | |
+| as soon as the token file changes | `preopen.sh --kite`: Kite instrument master, P's 1-minute candles for all F&O members, coverage report | `algot-preopen-kite.path` |
+| 09:00 IST | the engine reads the token file itself (no restart) and builds the universe | engine |
+
+D is today and P the previous session from the image's NSE calendar; on a closed day the
+script does nothing. Every step is safe to re-run. The Kite part takes a few minutes (mostly
+the backfill of P for ~200 stocks), so log in by about 08:50.
+
+Install once on the server (root), after the host folders above exist:
 
 ```bash
-export ALGOT_HOST_DIR=/srv/algot
-algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env   # interactive
-deploy/preopen.sh                         # today's data; exit 0 = ready, 1 = a step failed
+sudo deploy/systemd/install.sh /path/to/k-trade /srv/algot   # fills in paths, enables both
+systemctl list-timers algot-preopen-nse.timer
+journalctl -u algot-preopen-nse -u algot-preopen-kite --since today   # what ran, what failed
 ```
 
-`deploy/preopen.sh [YYYY-MM-DD]` loads, for day D with previous session P: the calendar; the
-F&O ban list for D; the price-band list dated P (it applies to D); today's ASM/GSM lists;
-F&O membership from P's bhavcopy; the Kite instrument master; P's 1-minute candles for all
-F&O members; then prints the compliance coverage for D. The NSE steps run even before the
-login; without a login from today it stops with exit 2 before the Kite steps. Every step is
-safe to re-run. It takes a few minutes (most of it the backfill of P for ~200 stocks); start it by
-08:50. The engine reads the token file itself, so it needs no restart after the login.
+A failed step marks its unit failed (exit 1) and the other steps still run. By hand, the same
+script runs everything at once: `deploy/preopen.sh [--all|--nse|--kite] [YYYY-MM-DD]`; without a
+login from today the Kite part stops with exit 2.
 
 Input files (`--csv`, `--bhav-dir`, `--replay`) must be inside the data folder: copy them to
 `$ALGOT_HOST_DIR/data/inbox/` and pass `/app/var/data/inbox/<file>`. Output paths printed by

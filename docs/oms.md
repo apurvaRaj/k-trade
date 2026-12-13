@@ -73,8 +73,8 @@ with an alert. A refused login during the session alerts and ends the feed; entr
 stop on stale data while exits keep running on the clock.
 
 In Docker the `engine` service gets `ALGOT_KITE_API_KEY` from `$ALGOT_HOST_DIR/kite-api-key.env`
-and reads the token file from the read-only `kite/` mount; the day's data must be loaded by
-`deploy/preopen.sh` after the login and before 09:00 (docs/marketdata.md, "Every trading
+and reads the token file from the read-only `kite/` mount; the day's data is loaded by
+`deploy/preopen.sh` from systemd before 09:00 (docs/marketdata.md, "Every trading
 morning").
 
 ### Operator commands
@@ -212,6 +212,9 @@ M4c (this PR):
     universe". `deploy/preopen.sh` cannot fix this with data. A code or spec decision is
     needed, for example "membership on D = membership on P, unless NSE's exclusion circular
     says otherwise" (spec v1.1 territory). Found while wiring deploy; not changed here.
-18. **Pre-open data is a manual step.** `deploy/preopen.sh` runs by hand after the Kite login.
-    A systemd timer could run the NSE part at 08:35 and the rest once the token file appears,
-    if you want it unattended.
+18. **Pre-open data runs from systemd** (`deploy/systemd/`): the NSE part at 08:35 IST, the
+    Kite part when the token file changes. Two things to know: (a) a failed step shows only
+    in the journal and as a failed unit, not as a Telegram alert; (b) if the login comes
+    after 09:00, the engine (which checks for a token every minute) can build the universe
+    while the Kite part is still loading P's candles, so that day starts on incomplete data.
+    Either could be closed later by having the engine wait for a "pre-open done" marker.

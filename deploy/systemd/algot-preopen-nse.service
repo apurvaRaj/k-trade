@@ -1,0 +1,15 @@
+# Pre-open NSE data for the paper engine: ban list, price bands, ASM/GSM, F&O membership.
+# Installed by deploy/systemd/install.sh, which fills in @REPO@ and @HOST_DIR@.
+[Unit]
+Description=AlgoT pre-open NSE data (deploy/preopen.sh --nse)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ALGOT_HOST_DIR=@HOST_DIR@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/deploy/preopen.sh --nse
+# Exit 0: done or not a trading day. Anything else marks the unit failed (see the journal).
+TimeoutStartSec=30min

@@ -1,0 +1,17 @@
+# Pre-open Kite data for the paper engine: instrument master and the previous session's
+# candles. Started by algot-preopen-kite.path when `kite login` writes a new token file.
+# Installed by deploy/systemd/install.sh, which fills in @REPO@ and @HOST_DIR@.
+[Unit]
+Description=AlgoT pre-open Kite data (deploy/preopen.sh --kite)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=ALGOT_HOST_DIR=@HOST_DIR@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/deploy/preopen.sh --kite
+# Exit 2 (no login from today, e.g. the file was touched after midnight) is not a failure.
+SuccessExitStatus=2
+TimeoutStartSec=30min
