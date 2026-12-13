@@ -17,7 +17,7 @@ not rewrites. Progress is in [checklist.md](checklist.md); requirement coverage 
 | Config | `config/*.yaml`, `src/algot/settings.py` | base -> environment file -> `ALGOT_*` secrets. Hard ceilings in code. Live needs `--confirm-live`. |
 | Logging | `src/algot/observability/logging.py` | JSON lines; run, correlation and client order ids from context; redaction of secrets in messages, extras and tracebacks. |
 | Clock | `src/algot/clock/` | `Clock` protocol, `WallClock`, `SimClock` (NFR-10). |
-| Schema | `src/algot/persistence/models.py`, `migrations/versions/0001_initial_schema.py` | 23 tables of section 4 and addendum section 4 after M1; 31 after migrations 0002 to 0005 (market data, compliance evidence, order modification counter). |
+| Schema | `src/algot/persistence/models.py`, `migrations/versions/0001_initial_schema.py` | 23 tables of section 4 and addendum section 4 after M1; 31 after migrations 0002 to 0005 (market data, compliance evidence, order modification counter); 0006 adds the read-only `algot_dashboard` role (ADR-0024). |
 | Single engine | `src/algot/engine/lock.py`, `src/algot/engine/app.py` | Advisory lock, watchdog, `before_order_call()` gate, exit codes. |
 | CLI | `src/algot/cli.py` | `algot config validate`, `algot engine`, `algot data ...` (M2). |
 | Market data (M2) | `src/algot/marketdata/`, `src/algot/broker/{marketdata,kite,fixtures}.py`, `migrations/versions/0002_market_data.py` | Calendar, instruments, F&O membership, corporate actions, historical ingestion with provenance, tick-to-bar builder, live recorder, end-of-day repair, completeness report. Details: [../marketdata.md](../marketdata.md). |

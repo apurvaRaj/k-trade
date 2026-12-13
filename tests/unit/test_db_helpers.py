@@ -25,4 +25,4 @@ def test_alembic_config_escapes_percent_in_password() -> None:
 
 
 def test_head_revision_is_current_schema() -> None:
-    assert head_revision() == "0005"
+    assert head_revision() == "0006"
