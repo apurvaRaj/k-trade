@@ -70,6 +70,13 @@ def _load(args: argparse.Namespace) -> Settings:
     return load_settings(args.env, args.config_dir, live_confirmed=args.confirm_live)
 
 
+def _log_file(directory: str, command: str) -> Path:
+    base = Path(directory)
+    if not base.is_absolute():
+        base = DEFAULT_CONFIG_DIR.parent / base
+    return base / f"{command}.log"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -87,6 +94,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         level=log_cfg.level,
         json_format=log_cfg.json_format,
         secrets=settings.secrets.values(),
+        file_path=_log_file(log_cfg.dir, args.command)
+        if log_cfg.dir and args.command == "engine"
+        else None,
+        max_bytes=log_cfg.max_mb * 1024 * 1024,
+        backups=log_cfg.backups,
     )
     if args.command == "backtest":
         try:

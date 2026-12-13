@@ -11,6 +11,7 @@ from algot.backtest.dataset import DayEvidence
 from algot.backtest.synthetic import weekdays
 from algot.backtest.universe import (
     CompliancePolicy,
+    DayUniverse,
     UniverseBuilder,
     UniverseKind,
     band_levels,
@@ -94,6 +95,10 @@ def test_filters_and_labels() -> None:
         "no_prev_close": 1,
         "short_history": 1,
     }
+    # every excluded instrument is recorded with its reason, not just counted
+    assert sorted(uni.excluded_by_token.values()) == sorted(uni.excluded.elements())
+    assert uni.excluded_by_token[3] == "price"
+    assert uni.excluded_by_token[6] == "fo_ban"
     explore = build(ev, dailies, compliance=CompliancePolicy.ESTIMATE)
     assert sorted(explore.members) == [1, 2]
     assert "compliance_missing_ban" not in explore.excluded
@@ -211,3 +216,11 @@ def test_cumulative_volume() -> None:
     assert cumulative_volume(flat_day(1.0, v=2), 360) is None
     assert cumulative_volume(flat_day(1.0, v=2, n=340), 360) is None
     assert INDEX  # the index never enters the universe (no daily bars given here)
+
+
+def test_every_excluded_instrument_is_recorded_with_its_reason() -> None:
+    uni = DayUniverse(date(2026, 1, 5))
+    uni.exclude(7, "price")
+    uni.excluded_by_token[8] = "not_fo_member"
+    assert uni.excluded == {"price": 1}
+    assert uni.excluded_by_token == {7: "price", 8: "not_fo_member"}

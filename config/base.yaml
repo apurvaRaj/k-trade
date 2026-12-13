@@ -76,3 +76,5 @@ market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/
 logging:
   level: INFO
   json_format: true
+  # The engine also writes rotating JSON-lines files here (50 MB x 41 files at most).
+  dir: var/logs

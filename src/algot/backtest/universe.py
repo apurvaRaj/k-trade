@@ -77,6 +77,13 @@ class DayUniverse:
     day: date
     members: dict[int, Member] = field(default_factory=dict)
     excluded: Counter[str] = field(default_factory=Counter)
+    # Every instrument left out of the day and why (audit trail). Includes instruments that
+    # are simply not in the universe's index (not counted in ``excluded``).
+    excluded_by_token: dict[int, str] = field(default_factory=dict)
+
+    def exclude(self, token: int, reason: str) -> None:
+        self.excluded[reason] += 1
+        self.excluded_by_token[token] = reason
 
 
 def wilder_atr(daily: Sequence[DailyBar], period: int = ATR_PERIOD) -> float | None:
@@ -205,65 +212,67 @@ class UniverseBuilder:
             labels: dict[str, Label] = {}
             if self.kind is UniverseKind.ACCEPTANCE:
                 if ev.fo_member is None:
-                    uni.excluded["fo_no_evidence"] += 1
+                    uni.exclude(token, "fo_no_evidence")
                     continue
                 if not ev.fo_member:
+                    uni.excluded_by_token[token] = "not_fo_member"
                     continue
                 labels["fo"] = Label.VERIFIED
                 if ev.fo_ban:
-                    uni.excluded["fo_ban"] += 1
+                    uni.exclude(token, "fo_ban")
                     continue
                 if ev.fo_ban is None and strict:
-                    uni.excluded[COMPLIANCE_MISSING["ban"]] += 1
+                    uni.exclude(token, COMPLIANCE_MISSING["ban"])
                     continue
                 labels["ban"] = Label.ESTIMATED if ev.fo_ban is None else Label.VERIFIED
             else:
                 if not ev.nifty500:
+                    uni.excluded_by_token[token] = "not_nifty500"
                     continue
                 labels["index"] = Label.VERIFIED
             daily = self._daily_before(token, day)
             if not daily or (prior and daily[-1].day != prior[-1]):
-                uni.excluded["no_prev_close"] += 1
+                uni.exclude(token, "no_prev_close")
                 continue
             prev_close = daily[-1].close
             if not PRICE_MIN <= prev_close <= PRICE_MAX:
-                uni.excluded["price"] += 1
+                uni.exclude(token, "price")
                 continue
             labels["price"] = Label.VERIFIED
             if len(daily) < MDTV_SESSIONS:
-                uni.excluded["short_history"] += 1
+                uni.exclude(token, "short_history")
                 continue
             mdtv = statistics.median(b.close * b.volume for b in daily[-MDTV_SESSIONS:])
             bucket = bucket_for(mdtv)
             if bucket is None:
-                uni.excluded["liquidity"] += 1
+                uni.exclude(token, "liquidity")
                 continue
             labels["liquidity"] = Label.VERIFIED
             if strict and not ev.has_band:
-                uni.excluded[COMPLIANCE_MISSING["band"]] += 1
+                uni.exclude(token, COMPLIANCE_MISSING["band"])
                 continue
             locked = self.locked_prev_close(token, ev, prior, daily)
             if locked:
-                uni.excluded["circuit"] += 1
+                uni.exclude(token, "circuit")
                 continue
             if strict and locked is None:
-                uni.excluded[COMPLIANCE_MISSING["circuit"]] += 1
+                uni.exclude(token, COMPLIANCE_MISSING["circuit"])
                 continue
             labels["circuit"] = (
                 Label.VERIFIED if ev.has_band and locked is not None else Label.ESTIMATED
             )
             if ev.surveillance:
-                uni.excluded["surveillance"] += 1
+                uni.exclude(token, "surveillance")
                 continue
             if strict and ev.surveillance is None:
-                uni.excluded[COMPLIANCE_MISSING["surveillance"]] += 1
+                uni.exclude(token, COMPLIANCE_MISSING["surveillance"])
                 continue
             labels["surveillance"] = Label.ESTIMATED if ev.surveillance is None else Label.VERIFIED
             labels["mis"] = Label.ESTIMATED
             labels["spread"] = Label.ESTIMATED
             atr = wilder_atr(daily)
             if atr is None or atr <= 0:
-                uni.excluded["no_atr"] += 1
+                uni.exclude(token, "no_atr")
                 continue
             band_low, band_high = band_levels(ev, prev_close)
             m = meta[token]

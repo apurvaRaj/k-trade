@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import hashlib
 import json
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
@@ -54,6 +55,19 @@ def add_parser(
         return p
 
     cmd("calendar-sync", "write the NSE calendar file into trading_calendar")
+    p = cmd("audit-step", "record one pre-open step (start, end, result, source checksums)")
+    p.add_argument("--step", required=True)
+    p.add_argument("--day", type=date.fromisoformat, required=True)
+    p.add_argument("--started", type=_aware, required=True)
+    p.add_argument("--ended", type=_aware, required=True)
+    p.add_argument("--exit-code", type=int, required=True)
+    p.add_argument(
+        "--source",
+        action="append",
+        default=[],
+        type=Path,
+        help="a file or folder (relative to data_dir) whose recent files are checksummed",
+    )
     p = cmd("instruments-sync", "refresh the instrument master from Kite")
     p.add_argument("--date", type=date.fromisoformat)
     p = cmd("backfill", "download historical 1-minute candles")
@@ -131,6 +145,43 @@ def add_parser(
     p.add_argument("--out", type=Path)
 
 
+STEP_FILE_DAYS = 7  # source files changed within this many days of the step are listed
+STEP_FILE_CAP = 60
+
+
+def step_audit_payload(
+    step: str, day: date, started: datetime, ended: datetime, exit_code: int, sources: list[Path]
+) -> dict[str, Any]:
+    """Event payload for one pre-open step: times, result and the checksum of each source
+    file written or changed shortly before the step ended (never file contents)."""
+    horizon = (ended - timedelta(days=STEP_FILE_DAYS)).timestamp()
+    found: list[Path] = []
+    for src in sources:
+        if src.is_file():
+            found.append(src)
+        elif src.is_dir():
+            found.extend(f for f in src.rglob("*") if f.is_file() and f.stat().st_mtime >= horizon)
+    found = sorted(set(found), key=lambda f: (f.stat().st_mtime, str(f)))[-STEP_FILE_CAP:]
+    files = [
+        {
+            "path": str(f),
+            "sha256": hashlib.sha256(f.read_bytes()).hexdigest(),
+            "bytes": f.stat().st_size,
+            "mtime": datetime.fromtimestamp(f.stat().st_mtime, tz=IST).isoformat(),
+        }
+        for f in found
+    ]
+    return {
+        "step": step,
+        "day": day.isoformat(),
+        "started_at": started.isoformat(),
+        "ended_at": ended.isoformat(),
+        "exit_code": exit_code,
+        "result": "OK" if exit_code == 0 else "FAILED",
+        "files": files,
+    }
+
+
 def _aware(text: str) -> datetime:
     at = datetime.fromisoformat(text)
     if at.tzinfo is None:
@@ -184,6 +235,20 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         with engine.begin() as conn:
             n = sync_calendar(conn, cal)
         print(f"calendar: {n} days written for {cal.years}")
+        return 0
+
+    if cmd == "audit-step":
+        payload = step_audit_payload(
+            args.step,
+            args.day,
+            args.started,
+            args.ended,
+            args.exit_code,
+            [p if p.is_absolute() else _data_dir(settings) / p for p in args.source],
+        )
+        with engine.begin() as conn:
+            record_event(conn, "PREOPEN_STEP", payload, now())
+        print(f"audit: {args.step} {payload['result']}, {len(payload['files'])} source files")
         return 0
 
     if cmd == "instruments-sync":

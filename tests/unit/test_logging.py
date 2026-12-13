@@ -6,6 +6,7 @@ import io
 import json
 import logging
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -119,3 +120,20 @@ def test_stack_info_redacted(stream: io.StringIO) -> None:
     (line,) = _lines(stream)
     assert "stack" in line
     assert SECRET not in json.dumps(line)
+
+
+def test_rotating_log_file_keeps_a_bounded_number_of_files(tmp_path: Path) -> None:
+    path = tmp_path / "logs" / "engine.log"
+    configure_logging(file_path=path, max_bytes=2_000, backups=2, stream=io.StringIO())
+    for i in range(200):
+        logging.getLogger("t").info("line %d %s", i, "x" * 50)
+    files = sorted(p.name for p in path.parent.iterdir())
+    assert files == ["engine.log", "engine.log.1", "engine.log.2"]
+    assert json.loads(path.read_text().splitlines()[-1])["msg"].startswith("line 199")
+
+
+def test_an_unwritable_log_file_never_stops_the_process(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    configure_logging(file_path=blocker / "engine.log", stream=io.StringIO())
+    logging.getLogger("t").info("still logging")

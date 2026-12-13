@@ -247,6 +247,10 @@ class ResearchConfig(_Section):
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     json_format: bool = True
+    # Also write the log to a rotating file in this folder (empty: stdout/stderr only).
+    dir: str = ""
+    max_mb: int = Field(default=50, ge=1)
+    backups: int = Field(default=40, ge=1)
 
 
 class AppConfig(_Section):

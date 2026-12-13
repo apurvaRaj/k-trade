@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
 from datetime import date, datetime, time, timedelta
@@ -64,7 +65,12 @@ def universe(day: date) -> DayUniverse:
         band_high=120.0,
         short_eligible=True,
     )
-    return DayUniverse(day, {TOKEN: Member(ctx, Bucket.A, 5e8, {"ban": Label.VERIFIED})})
+    return DayUniverse(
+        day,
+        {TOKEN: Member(ctx, Bucket.A, 5e8, {"ban": Label.VERIFIED})},
+        Counter({"price": 1}),
+        {999_001: "price", 999_002: "not_fo_member"},
+    )
 
 
 class SimFeed:
@@ -335,6 +341,28 @@ async def test_scheduled_day_on_the_live_feed(db: Engine, settings: Settings) ->
             ).scalar_one()
             for key, value in last.items():
                 assert getattr(o, key) == value, (o.leg, key)
+    # audit trail: the universe with its context, every exclusion, and the broker login
+    with db.begin() as conn:
+        sid = conn.execute(
+            text("SELECT id FROM universe_snapshots WHERE trade_date = :d"), {"d": day}
+        ).scalar_one()
+        member = conn.execute(
+            text("SELECT filter_values FROM universe_members WHERE snapshot_id = :s"),
+            {"s": sid},
+        ).scalar_one()
+    assert member["atr"] == 4.0
+    assert member["bucket"] == "A"
+    assert member["tick_paise"] == 5
+    assert member["band_low"] == 80.0
+    assert member["labels"] == {"ban": "verified"}
+    ((_, excl),) = events(db, ["UNIVERSE_EXCLUSIONS"], day)
+    assert excl["snapshot_id"] == str(sid)
+    assert excl["run_id"] == str(run_id)
+    assert excl["instruments"] == {"999001": "price", "999002": "not_fo_member"}
+    assert excl["reason_counts"] == {"price": 1}
+    ((_, login),) = events(db, ["BROKER_LOGIN"], day)
+    assert login["source"] == "injected"
+    assert "paper-test-token" not in str(login)
     # the same day again: the run is complete, nothing runs twice
     again = PaperDaemon(
         settings, db, clock=clock, gate=_no_gate, access_token=lambda _: "t", tick_seconds=0.001
@@ -548,7 +576,31 @@ async def test_no_login_refuses_the_day_with_an_alert(db: Engine, settings: Sett
         await run_day(daemon, day, asyncio.Event())
     assert [t for t, _ in events(db, ["KITE_LOGIN_NEEDED"], day)] == ["KITE_LOGIN_NEEDED"]
     await daemon._run_day_safely(day, NseCalendar.load().day(day, "FO"), asyncio.Event())
-    assert [t for t, _ in events(db, ["SESSION_REFUSED"], day)] == ["SESSION_REFUSED"]
+    ((_, refused),) = events(db, ["SESSION_REFUSED"], day)
+    assert "access token" in refused["reason"]
+    assert refused["mode"] == "paper"
+
+
+async def test_empty_universe_is_saved_with_every_reason_then_refused(
+    db: Engine, settings: Settings
+) -> None:
+    day = date(2026, 12, 22)
+    clock = SimClock(ist(day, 9, 5))
+    empty = DayUniverse(day, {}, Counter({"fo_ban": 1}), {1: "fo_ban"})
+    daemon = PaperDaemon(
+        settings,
+        db,
+        clock=clock,
+        gate=_no_gate,
+        access_token=lambda _: "t",
+        universe_loader=lambda d: (empty, None),
+        tick_seconds=0.001,
+    )
+    await daemon._run_day_safely(day, NseCalendar.load().day(day, "FO"), asyncio.Event())
+    ((_, refused),) = events(db, ["SESSION_REFUSED"], day)
+    assert "empty universe" in refused["reason"]
+    ((_, excl),) = events(db, ["UNIVERSE_EXCLUSIONS"], day)
+    assert excl["instruments"] == {"1": "fo_ban"}
 
 
 async def test_idle_engine_handles_commands_on_a_holiday(db: Engine, settings: Settings) -> None:

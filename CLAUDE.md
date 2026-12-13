@@ -45,6 +45,10 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
     mode branch elsewhere, no key in `config/paper.yaml` or `config/live.yaml`;
     `tests/unit/test_paper_live_parity.py` enforces this. Remaining differences are listed in
     [docs/oms.md](docs/oms.md), "Paper and live parity".
+12. **Everything is recorded and auditable.** Each day's inputs, decisions and outcomes
+    (universe and every exclusion, broker login, pre-open steps, signals, orders, refusals)
+    leave a database record. Paper trading is exactly like real trading apart from not placing
+    the order. An audit write never blocks or crashes trading (`persistence/audit.py`).
 
 ## Source of truth, in order of precedence
 
