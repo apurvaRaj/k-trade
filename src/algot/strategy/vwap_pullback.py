@@ -1,4 +1,4 @@
-"""VWAP pullback continuation (M0 spec v1.1, section 5).
+"""VWAP pullback continuation (M0 spec v1.2, section 5).
 
 Per instrument-day and side: IDLE -> ARMED -> TOUCHED -> signal, or back. One proposal per
 instrument per day; after it, or after the data falls below 95% complete, the instrument is

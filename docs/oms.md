@@ -170,8 +170,8 @@ fails CI on a mode-specific config key or a new branch on the mode outside that 
 approved by Raj on 13 Dec 2026). D's bhavcopy exists only after D's close, so the morning
 universe uses P's list, the newest known before 09:15. One rule for paper and live:
 `engine.daily.db_universe` builds `DbDataset(..., fo_membership_from_previous_session=True)`.
-No previous session in range gives no evidence (fail closed). Research backtests still use
-D's own list (point P3 below).
+No previous session in range gives no evidence (fail closed). Research backtests use the same
+rule since spec v1.2 (point P3 below).
 
 ### What still differs, and how each could close
 
@@ -196,9 +196,9 @@ not a paper/live difference.
   sharing one latch.
 - P2. **Kite morning cross-check of the F&O list** (optional, not approved): compare P's NSE
   list with the morning Kite instrument master and alert on a difference. Not built.
-- P3. **Align research backtests to the previous-session F&O rule.** Backtests on the
-  database use D's own list, which is one day of look-ahead for stocks entering or leaving
-  F&O. Aligning them changes research results, so it is spec v1.1 territory; not changed.
+- P3. **Align research backtests to the previous-session F&O rule: done** (spec v1.2,
+  approved by Raj 13 Dec 2026, "approve v1.2"). `algot backtest` passes
+  `fo_membership_from_previous_session=True`.
 - P4. **Live refuses each day with an alert until M6** (D7), instead of starting no trading
   service at all as before.
 - P5. **Move `paper.kite_session_file` to a `kite:` section** (D8), after PR #27 merges.

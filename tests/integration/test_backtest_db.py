@@ -225,6 +225,29 @@ def test_engine_universe_uses_the_previous_session_rule(
     assert seen == [True]
 
 
+@pytest.mark.req("FR-18", "A-STATISTICS")
+def test_research_backtests_use_the_previous_session_rule(
+    db: Engine, db_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec v1.2 section 14: research uses the same F&O list as the engine."""
+    from algot.backtest import db as db_module
+
+    seen: list[bool] = []
+    real = db_module.DbDataset
+
+    class Spy(real):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            seen.append(bool(kwargs.get("fo_membership_from_previous_session")))
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(db_module, "DbDataset", Spy)
+    monkeypatch.setenv("ALGOT_DATABASE_URL", db_url)
+    base = ["--env", "backtest", "--family", "orb", "--out", str(tmp_path)]
+    assert main(["backtest", "run", *base, "--from", str(DAYS[0]), "--to", str(DAYS[-1])]) == 0
+    assert seen
+    assert all(seen)
+
+
 def test_holdout_is_spent_once_per_family(db: Engine) -> None:
     with db.begin() as conn:
         cv = store.config_version(conn, "h1", "{}")
