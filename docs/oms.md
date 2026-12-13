@@ -4,12 +4,14 @@ M4 is built in three pull requests (plan approved by Raj on 12 Dec 2026):
 
 | Part | Content | Status |
 |---|---|---|
-| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0021/0022 | PR #22 |
-| M4b | Trading session: ticks -> bars -> strategies -> risk -> OMS; target, time and flatten exits with the exit ladder; day-end escalation; session close from the calendar; replay of synthetic or recorded prices (`algot paper replay`) | This PR |
-| M4c | Live feed in `algot engine --env paper` (scheduled daily session), breakers, kill switch via `commands` and CLI, alerts sender, reconciliation (start-up, every minute, end of day), rate limiter, remaining M4 traceability rows | Next |
+| M4a | Broker order interface, paper broker, OMS (order state, entries, stops, exits, sync), runtime pre-trade risk, venture-stop latch, daily ledger, migration 0005, ADR-0021/0022 | Merged (PR #22) |
+| M4b | Trading session: ticks -> bars -> strategies -> risk -> OMS; target, time and flatten exits with the exit ladder; day-end escalation; session close from the calendar; replay of synthetic or recorded prices (`algot paper replay`) | Merged (PR #24) |
+| M4c | Live feed in `algot engine --env paper` (scheduled daily session), breakers, kill switch via `commands` and CLI, alerts sender, reconciliation (start-up, every minute, end of day), rate limiter, M4 traceability rows, ADR-0023 | This PR |
 
-**Nothing in M4 can place a real order.** The only `OrderBroker` implementation is the paper
-broker, which has no network code (ADR-0021).
+**Nothing in M4 can place a real order.** The only `OrderBroker` implementations are the paper
+broker, which has no network code (ADR-0021), and the rate-limiting wrapper around it.
+`tests/unit/test_no_real_orders.py` fails CI if a Kite order endpoint, the `kiteconnect` SDK
+or network code in the order path appears.
 
 ## Components (M4a)
 
@@ -50,6 +52,83 @@ uv run algot paper replay --env paper --recording var/data/ticks/FILE --day 2026
 
 Replays are `backtest`-mode runs with their run id salted into entry tags. They never touch
 the paper ledger, the paper venture stop or a paper session's identities.
+
+## Paper engine operations (M4c, ADR-0023)
+
+`algot engine --env paper` now trades every trading day on the live Kite feed, with the
+paper broker, until stopped:
+
+| Time (IST) | What happens |
+|---|---|
+| any time | operator commands polled every second (`algot ops ...`) |
+| 09:00 (`universe_build`) | plan the day from the calendar's F&O close; read today's Kite token (from `paper.kite_session_file`, default `var/kite/kite-token.env`, else `ALGOT_KITE_ACCESS_TOKEN`); build the universe (fail closed); find or create the run `paper session YYYY-MM-DD` |
+| before entries | start-up reconciliation; entries are refused as `unreconciled` until it has run |
+| session | feed -> bounded queue -> one loop: ticks, 1-second clock (bars, exits, ladder, breakers), commands, reconciliation every 60 s |
+| close + 3 s | ledger, `SESSION_END`, live-bar summary, end-of-day reconciliation, run COMPLETED, `PAPER_DAY_END` alert |
+
+No Kite login from today (the token file must be newer than 06:00 IST) raises a CRITICAL
+alert and the engine keeps checking every minute until the entry window ends; then the day
+is refused. A day that does not fit the frozen times, or has an empty universe, is refused
+with an alert. A refused login during the session alerts and ends the feed; entries then
+stop on stale data while exits keep running on the clock.
+
+### Operator commands
+
+```bash
+uv run algot ops status  --env paper                 # block, breakers, last commands, last reconciliation, unsent alerts
+uv run algot ops kill    --env paper --reason "..."  # exit everything; no entries today; next session blocked
+uv run algot ops flatten --env paper                 # exit everything; pause entries
+uv run algot ops pause   --env paper                 # no new entries; positions keep stops and exits
+uv run algot ops resume  --env paper                 # entries again (not after kill); clears a mismatch after a clean reconciliation
+uv run algot ops unblock --env paper --reason "..."  # clear a block from an earlier day (kill or day-end escalation)
+```
+
+Each inserts a `commands` row; the engine applies it within a second and writes
+`COMMAND_DONE` / `COMMAND_REJECTED` / `COMMAND_FAILED`. Add `--wait 5` to print the result.
+With no session running, `kill` blocks the next session and `unblock` clears a block; the
+others are rejected. Telegram and the API write the same rows in M5.
+
+### Breakers
+
+| Breaker | Trips | Clears |
+|---|---|---|
+| `daily_loss` | realised + open mark-to-market <= -Rs 1,500 | next session |
+| `consecutive_losses` | 3 losing trades in a row today | next session |
+| `max_orders` | 40 order rows today | next session |
+| `stale_data` | no tick for 30 s while the market is open | when ticks return |
+| `unknown_order` | an order UNKNOWN for 60 s | when no order is UNKNOWN |
+| `mismatch` | a reconciliation mismatch | operator `resume` after a clean reconciliation |
+| `foreign_positions` | a position or order AlgoT did not place | a clean reconciliation |
+| `queue_overflow` | the event queue was full and a feed event was dropped | next session |
+
+Every trip writes `BREAKER_TRIPPED` with an alert (CRITICAL for loss, mismatch, UNKNOWN,
+foreign and overflow; WARNING otherwise); clears write `BREAKER_CLEARED`. Latching trips,
+kill and pause are restored if the engine restarts the same day.
+
+### Reconciliation
+
+Start-up, every minute and end of day: sync first, then compare broker net positions, orders
+and fills with the database, and each position with its executions. CLEAN, RESOLVED (the
+sync recorded something the engine had missed) or MISMATCH (event, CRITICAL alert,
+`mismatch` breaker). In paper the broker is the paper exchange, so a mismatch means an
+engine bug; the same code reconciles against Kite in M6.
+
+### Restart
+
+A restart during the session resumes the day's run: the paper exchange is rebuilt from the
+run's orders and executions, open positions and the one-try-a-day keys are restored, and the
+strategies are warmed up from today's stored live bars. An intent still PENDING_SUBMIT that
+the rebuilt exchange does not know becomes UNKNOWN (`RESTART_UNRESOLVED`): it blocks entries
+for the rest of that day and is never placed again (ADR-0006). Exit code 7 means the trading
+service failed; systemd restarts the engine.
+
+### Alerts and rate limits
+
+Alerts are written with their cause in one transaction and sent by a separate task:
+Telegram when `ALGOT_TELEGRAM_BOT_TOKEN` and `alerts.telegram_chat_id` are set, otherwise the
+engine log. Retries back off from 5 s, doubling, up to 15 min, and stop after 10 attempts
+(FAILED). Every broker call goes through sliding-window limits: 8 order calls a second (code
+ceiling 9) and 180 a minute, 8 reads a second.
 
 ## Rules the code keeps
 
@@ -99,3 +178,25 @@ v1.1).
    because the 0.1% entry chase would push every full-size entry just over it.
 9. **Exit ladder timing.** Steps are 5 s apart, from the last traded price, and end at the
    circuit band. With no recent price, the exit waits for the next tick.
+
+M4c (this PR):
+
+10. **Kill also blocks the next session** until `algot ops unblock`, and `resume` cannot undo
+    a kill on the same day. The alternative is a kill that lasts only for the day.
+11. **Paper day boundaries.** The engine starts the day at 09:00 IST (`universe_build`) and
+    waits for a Kite login from today until 14:45; no login by then refuses the day.
+12. **Rate limits** of 8 order calls a second (ceiling 9 in code) and 180 a minute, against
+    Kite's published 10 and 200. Kite also caps orders per day (3,000); the 40-orders breaker
+    is far below it.
+13. **Restart with an unresolved intent.** In paper, an intent the engine committed but may
+    not have sent before a crash becomes UNKNOWN and blocks entries for the rest of that day
+    (fail closed), rather than being declared never-sent.
+14. **Telegram chat id** goes in `alerts.telegram_chat_id` (config, not a secret); the bot
+    token stays in `ALGOT_TELEGRAM_BOT_TOKEN`. Until both are set, alerts only go to the log.
+15. **Live 1-minute bars** built by the paper engine are stored as `source = 'live'` (raw
+    ticks stay off). They feed the restart warm-up and the M6 replay-equals-live check.
+16. **M4 rows still `planned`** (follow-up PR before the M4 gate): FR-02 (universe), FR-06 and
+    FR-07 (many signals on one bar), FR-08 (late fill after a cancel), NFR-03 (latency replay
+    at 50x), NFR-09 (correlation id bar to fill), A-ONE-EXIT-ORDER (stop fills during a target
+    modify), A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT (REVERSED handling and incident
+    closure). `Current milestone` in the traceability matrix stays at M1.

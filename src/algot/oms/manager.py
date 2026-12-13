@@ -223,6 +223,29 @@ class OrderManager:
                 return True
         return False
 
+    async def resolve_by_tag(self, order_id: uuid.UUID, *, after_restart: bool = False) -> bool:
+        """Look a PENDING_SUBMIT or UNKNOWN order up by tag (reconciliation). Never re-places.
+
+        After a restart, an intent still PENDING_SUBMIT that the broker does not know may or
+        may not have been sent before the crash: it becomes UNKNOWN, which keeps it live and
+        blocks entries until it is settled (ADR-0006).
+        """
+        async with self._lock:
+            found = await self._resolve_by_tag(order_id)
+            if found or not after_restart:
+                return found
+            with self.db.begin() as conn:
+                row = store.load_order(conn, order_id)
+                if row.state.submission == "PENDING_SUBMIT":
+                    store.save_transition(
+                        conn,
+                        row,
+                        on_place(row.state, "UNKNOWN", None),
+                        event_type="RESTART_UNRESOLVED",
+                        now=self._now(),
+                    )
+            return False
+
     # ================================================================ entries
 
     async def open_entry(

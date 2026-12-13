@@ -16,6 +16,8 @@ M2 commands (market data; see docs/marketdata.md):
 
 M4 commands (paper trading; see docs/oms.md):
   algot paper replay --env paper (--synthetic | --recording FILE --day DATE) [...]
+  algot engine --env paper                runs the scheduled daily paper session (M4c)
+  algot ops <kill|flatten|pause|resume|unblock|status> --env paper [--reason TEXT] [--wait S]
 Live mode additionally needs --confirm-live.
 """
 
@@ -29,7 +31,7 @@ from pathlib import Path
 from algot.backtest import cli as backtest_cli
 from algot.broker import login_cli
 from algot.broker.marketdata import MarketDataError
-from algot.engine import paper_cli
+from algot.engine import ops_cli, paper_cli
 from algot.engine.app import ExitCode, run_engine
 from algot.marketdata import cli as data_cli
 from algot.observability import configure_logging
@@ -60,6 +62,7 @@ def _parser() -> argparse.ArgumentParser:
     login_cli.add_parser(sub, common)
     backtest_cli.add_parser(sub, common)
     paper_cli.add_parser(sub, common)
+    ops_cli.add_parser(sub, common)
     return parser
 
 
@@ -102,6 +105,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _broker_job(lambda: data_cli.run(args, settings))
     if args.command == "paper":
         return _broker_job(lambda: paper_cli.run(args, settings))
+    if args.command == "ops":
+        return ops_cli.run(args, settings)
     return run_engine(settings)
 
 

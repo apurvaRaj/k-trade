@@ -57,7 +57,7 @@ Where things live:
 | [docs/marketdata.md](docs/marketdata.md) | M2: bar rules, provenance, run order, first real-data run |
 | [docs/backtest.md](docs/backtest.md) | M3: components, 15 interpretation choices, what needs real data |
 | `docs/compliance.md` (PR #7) | M3 compliance loaders, sources, 10 points for Raj |
-| [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, points to confirm |
+| [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
 
 ## Stack
 
@@ -74,7 +74,7 @@ src/algot/
   settings.py     layered config + hard ceilings; secrets from ALGOT_* env only
   observability/  JSON logging, correlation ids, secret redaction
   persistence/    models.py (all tables), db helpers, events
-  engine/         advisory-lock single engine, app skeleton
+  engine/         advisory-lock single engine, app, paper session, daily scheduler, commands
   domain/         pure types and tick rounding (no I/O)
   broker/         Kite market data (read only), fixtures, order interface, paper broker;
                   NO real order placement (no Kite order adapter until M6)
@@ -82,7 +82,8 @@ src/algot/
   strategy/       ORB, VWAP pullback (pure, closed bars only)
   risk/           costs, sizing, limits (pure)
   backtest/       M3: universe, SimBroker, runner, walk-forward, bootstrap, acceptance, reports
-  oms/            M4: order state, ids, positions, store, order manager
+  oms/            M4: order state, ids, positions, store, order manager, reconciliation
+  alerts/         M4c: alert outbox writes and the sender (Telegram or log)
 migrations/       Alembic, forward-only in production
 config/           base.yaml + backtest/paper/live.yaml (no secrets)
 tests/            unit/, integration/ (real PostgreSQL), contract/, fixtures/
@@ -102,7 +103,8 @@ docker compose -f deploy/docker-compose.yml up -d postgres
 export ALGOT_DATABASE_URL=postgresql://algot:algot@localhost:5432/algot
 uv run alembic upgrade head
 uv run algot config validate --env paper
-uv run algot engine --env paper                 # boots, takes the lock; places nothing
+uv run algot engine --env paper                 # daily paper session on the live feed (paper broker only)
+uv run algot ops status|kill|pause|resume|flatten|unblock --env paper   # operator commands
 uv run algot data ...                           # market data jobs, see docs/marketdata.md
 uv run algot backtest run|research|holdout ...  # see docs/backtest.md; --synthetic needs no keys
 ```

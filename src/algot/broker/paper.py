@@ -151,6 +151,29 @@ class PaperBroker:
             raise BrokerRejected(f"order {broker_order_id} is {w.order.status}")
         return w
 
+    # ------------------------------------------------------------------ restart
+
+    def restore(self, orders: Sequence[BrokerOrder], trades: Sequence[BrokerTrade]) -> None:
+        """Seed the simulated exchange with the day's orders and trades after a restart.
+
+        The paper exchange lives in the engine process, so a restart loses it. The database
+        holds every acknowledged order and every execution; this rebuilds the book from them
+        so start-up reconciliation compares like with like. Working orders wait for the next
+        tick, as after a placement.
+        """
+        if self._orders or self._trades:
+            raise RuntimeError("restore only into an empty paper broker")
+        for o in orders:
+            if o.instrument_token not in self._ticks:
+                raise ValueError(f"no tick size for restored order {o.broker_order_id}")
+            self._orders[o.broker_order_id] = _Working(
+                order=o,
+                triggered=o.order_type == "LIMIT" or o.status == "OPEN",
+                capacity=0.0,
+                seen_tick=self._tick_seq,
+            )
+        self._trades.extend(trades)
+
     # ------------------------------------------------------------------ market
 
     def on_ticks(self, batch: FeedTicks) -> list[BrokerTrade]:

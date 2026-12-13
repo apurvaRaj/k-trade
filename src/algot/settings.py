@@ -32,6 +32,8 @@ HARD_ORDER_WINDOW_START = time(9, 15)
 HARD_ORDER_WINDOW_END = time(15, 20)
 # Kite accepts at most 25 modifications of one order (ADR-0022); paper enforces the same.
 HARD_MAX_MODIFICATIONS = 25
+# Kite allows 10 order requests a second; NFR-11 asks for under 10 (addendum section 9).
+HARD_MAX_ORDER_RATE_PER_SECOND = 9
 
 ENVIRONMENTS = ("backtest", "paper", "live")
 Environment = Literal["backtest", "paper", "live"]
@@ -154,6 +156,35 @@ class EngineConfig(_Section):
     heartbeat_interval_seconds: float = Field(gt=0)
     event_queue_max: int = Field(ge=100)
     shutdown_timeout_seconds: float = Field(gt=0)
+    command_poll_seconds: float = Field(default=1, gt=0, le=10)  # ADR-0005: poll every second
+    reconcile_interval_seconds: float = Field(default=60, ge=5, le=300)  # FR-11: every minute
+
+
+class RateLimitConfig(_Section):
+    """Client-side token buckets in front of every broker call (NFR-06, NFR-11)."""
+
+    orders_per_second: float = Field(default=8, gt=0)
+    orders_per_minute: int = Field(default=180, ge=1, le=200)  # Kite: 200 a minute
+    reads_per_second: float = Field(default=8, gt=0, le=10)  # order book, trades, positions
+
+    @model_validator(mode="after")
+    def _ceilings(self) -> Self:
+        if self.orders_per_second > HARD_MAX_ORDER_RATE_PER_SECOND:
+            raise ValueError(
+                f"orders_per_second {self.orders_per_second} exceeds hard ceiling "
+                f"{HARD_MAX_ORDER_RATE_PER_SECOND} (NFR-11: under 10 orders a second)"
+            )
+        return self
+
+
+class AlertsConfig(_Section):
+    """Alert outbox sender (FR-14). The engine trades whether or not alerts can be sent."""
+
+    telegram_chat_id: str | None = None  # not a secret; the bot token is ALGOT_TELEGRAM_BOT_TOKEN
+    poll_seconds: float = Field(default=2, gt=0)
+    max_attempts: int = Field(default=10, ge=1)
+    backoff_seconds: float = Field(default=5, gt=0)  # doubles per attempt
+    max_backoff_seconds: float = Field(default=900, gt=0)
 
 
 class OmsConfig(_Section):
@@ -179,6 +210,9 @@ class PaperBrokerConfig(_Section):
     slippage_ticks: int = Field(default=1, ge=0)
     volume_cap_pct: Decimal = Field(default=Decimal("10"), gt=0, le=100)
     record_ticks: bool = False  # raw tick recording stays off until Zerodha confirms storage
+    # Env file written by `algot kite login --token-file` (ADR-0020), re-read before each
+    # session because the day's access token changes. Relative to the repo root.
+    kite_session_file: str = "var/kite/kite-token.env"
 
 
 class MarketDataConfig(_Section):
@@ -228,6 +262,8 @@ class AppConfig(_Section):
     market_data: MarketDataConfig = MarketDataConfig()
     oms: OmsConfig = OmsConfig()
     paper: PaperBrokerConfig = PaperBrokerConfig()
+    rate_limits: RateLimitConfig = RateLimitConfig()
+    alerts: AlertsConfig = AlertsConfig()
     research: ResearchConfig = ResearchConfig()
     logging: LoggingConfig = LoggingConfig()
 

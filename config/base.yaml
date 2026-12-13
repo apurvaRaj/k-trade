@@ -39,6 +39,8 @@ engine:
   heartbeat_interval_seconds: 60
   event_queue_max: 10000
   shutdown_timeout_seconds: 10
+  command_poll_seconds: 1       # operator commands (ADR-0005)
+  reconcile_interval_seconds: 60   # FR-11: plus start-up and end of day
 
 oms:                          # M4; ADR-0022
   modify_soft_cap: 20         # replace a stop after this many modifications; Kite caps at 25
@@ -49,6 +51,18 @@ paper:                        # M4 paper broker; ADR-0021
   slippage_ticks: 1           # when a tick has no depth
   volume_cap_pct: 10          # share of each tick's traded volume an order may take
   record_ticks: false         # raw ticks not stored until Zerodha confirms data storage
+
+rate_limits:                  # NFR-06/NFR-11; Kite allows 10 order requests/s and 200/min
+  orders_per_second: 8        # hard ceiling 9 in code
+  orders_per_minute: 180
+  reads_per_second: 8
+
+alerts:                       # FR-14; Telegram needs ALGOT_TELEGRAM_BOT_TOKEN and a chat id
+  telegram_chat_id: null      # until set, alerts go to the engine log
+  poll_seconds: 2
+  max_attempts: 10
+  backoff_seconds: 5
+  max_backoff_seconds: 900
 
 market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/P1-07
   bar_close_delay_seconds: 2
