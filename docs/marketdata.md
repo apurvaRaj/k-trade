@@ -285,7 +285,8 @@ keep their listed hours: NSE sets their auction offsets separately, and they are
 - 2023 holidays in `nse_calendar.yaml` are from memory of the NSE circular and need checking
   before 2023 data is used; 2027 needs adding when NSE publishes it (mid-December 2026).
 - F&O ban list, ASM/GSM and price-band evidence (M0 spec section 3.1): loaders built in M3
-  ([compliance.md](compliance.md)); ASM/GSM history still needs a source.
+  ([compliance.md](compliance.md)). ASM/GSM history can be loaded from NSE's archive
+  (`REG_IND<ddmmyy>.csv`, PR #31); on 13 Dec 2026 only about 8 to 14 Dec was loaded.
 - Nifty 500 `index_membership` is not loaded yet (benchmark universe, M3).
 - The fixtures are synthetic but follow Kite's documented formats; the contract tests run
   the Kite client against them, and `ALGOT_KITE_CONTRACT_LIVE=1` runs them against Kite.

@@ -5,12 +5,16 @@ short MIS, unattended in market hours, with deterministic risk controls. Rs 1 la
 1x leverage, and a Rs 25,000 venture stop that includes running costs. No LLM in the signal,
 risk or order path.
 
-Current milestone: **M1 Foundation** passed; **M2 Market data** is built and waits for its
-real-data gate (Kite credentials). **M3 Research backtests** (ORB and VWAP pullback under the
-frozen M0 spec, pessimistic SimBroker, walk-forward, bootstrap, acceptance gate, one-shot
-holdout) is built and tested on synthetic data; see [docs/backtest.md](docs/backtest.md).
-There is still no path that can place an order: the broker code reads market data only. See
-[docs/marketdata.md](docs/marketdata.md) for the market-data jobs.
+Status (13 Dec 2026): M1 to M3 and M4a to M4c are built and merged. Real Kite data is loaded
+on the server (about 65 million one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026). The
+scheduled paper engine runs on a Mumbai VPS; its first live trading day is Monday 14 Dec 2026.
+No strategy has been tested on real data yet. **Paper trading is live trading with only the
+order placement simulated** (CLAUDE.md hard rule 11). There is still no code that can place a
+real order: no Kite order adapter exists before M6. There is no frontend and no HTTP API yet;
+the operator interface is the CLI (`algot ops`) and, from M5, Telegram.
+
+**Branch:** work from `main`. GitHub's default branch may still point at an older
+`claude/...` branch that is far behind `main`; check out `main` explicitly.
 
 New contributors and Claude sessions: start with [CLAUDE.md](CLAUDE.md) and
 [docs/HANDOVER.md](docs/HANDOVER.md).
@@ -49,17 +53,47 @@ only from `ALGOT_*` environment variables (see `.env.example`); the loader refus
 secret-like keys in YAML and the log filter redacts secrets. Live mode also needs
 `--confirm-live`. Some limits are hard ceilings in code and cannot be raised by config.
 
+## Environment variables
+
+Secrets are read only from the environment; `.env.example` lists them.
+
+| Variable | Used by |
+|---|---|
+| `ALGOT_DATABASE_URL` | engine, data jobs, migrations |
+| `ALGOT_TEST_DATABASE_URL` | tests (database is wiped); `ALGOT_REQUIRE_DB=1` turns skips into failures |
+| `ALGOT_KITE_API_KEY`, `ALGOT_KITE_API_SECRET` | `algot kite login` and data jobs (secret never goes to the engine) |
+| `ALGOT_KITE_ACCESS_TOKEN` | the day's token, normally written to a token file by `algot kite login --token-file` |
+| `ALGOT_TELEGRAM_BOT_TOKEN`, `ALGOT_OPERATOR_API_TOKEN` | alerts and operator API (M5) |
+| `ALGOT_HOST_DIR` | deploy: host folder with `kite.env`, `kite-api-key.env`, `kite/`, `data/` (default `var/`) |
+| `ALGOT_PREOPEN_ENV`, `ALGOT_PREOPEN_LOOKBACK` | `deploy/preopen.sh` (default `paper`, 5 sessions) |
+
+## Database
+
+PostgreSQL 16 only. `uv run alembic upgrade head` applies migrations 0001 to 0005 (31 tables in
+`src/algot/persistence/models.py`). Migrations are forward-only in production; each new table
+adds its own grants. The engine refuses to start if the schema is not at head (exit code 6).
+
+## Running, deploying
+
+- Local: Quick start above. `uv run algot data ...` (market data, see docs/marketdata.md),
+  `uv run algot backtest ...` (docs/backtest.md), `uv run algot paper replay`, `uv run algot ops ...`.
+- Server: one Ubuntu VPS in AWS Mumbai running Docker Compose (`postgres`, `engine`; one-off
+  `jobs` service) and systemd units from `deploy/systemd/`. The runbook is in
+  [docs/deploy.md](docs/deploy.md). Build: `docker compose -f deploy/docker-compose.yml build`.
+- There is no frontend and no HTTP API in the repository yet (API and Caddy come in M5).
+
 ## Layout
 
 ```
-src/algot/        clock, settings, observability, persistence, engine, cli, marketdata (M2),
-                  domain, strategy, risk, backtest (M3); oms is a placeholder for M4
+src/algot/        clock, settings, observability, persistence, engine (daily scheduler,
+                  session, ops commands), cli, marketdata (M2), domain, strategy, risk,
+                  backtest (M3), oms (M4), alerts, broker (market data, paper broker)
 migrations/       Alembic, forward-only in production
 config/           YAML config, no secrets
 tests/            unit/ and integration/ (real PostgreSQL)
 docs/architecture architecture index, traceability matrix, checklist
-docs/adr/         decision records 0001-0018
-docs/research/    research spec (M0)
-deploy/           Dockerfile, docker-compose.yml
+docs/adr/         decision records 0001-0023
+docs/research/    research spec (M0): v1.0 frozen, v1.1 and v1.2 approved
+deploy/           Dockerfile, docker-compose.yml, preopen.sh, systemd/ (pre-open timer and watcher)
 scripts/          dev and CI helpers
 ```

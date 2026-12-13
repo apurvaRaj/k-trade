@@ -9,7 +9,7 @@ Both were approved by Raj on 7 Dec 2026. Later changes go through [ADRs](../adr/
 not rewrites. Progress is in [checklist.md](checklist.md); requirement coverage is in
 [traceability.md](traceability.md).
 
-## What exists after M1
+## What exists (M1 to M4c)
 
 | Area | Where | Notes |
 |---|---|---|
@@ -17,10 +17,13 @@ not rewrites. Progress is in [checklist.md](checklist.md); requirement coverage 
 | Config | `config/*.yaml`, `src/algot/settings.py` | base -> environment file -> `ALGOT_*` secrets. Hard ceilings in code. Live needs `--confirm-live`. |
 | Logging | `src/algot/observability/logging.py` | JSON lines; run, correlation and client order ids from context; redaction of secrets in messages, extras and tracebacks. |
 | Clock | `src/algot/clock/` | `Clock` protocol, `WallClock`, `SimClock` (NFR-10). |
-| Schema | `src/algot/persistence/models.py`, `migrations/versions/0001_initial_schema.py` | All 23 tables of section 4 and addendum section 4. |
+| Schema | `src/algot/persistence/models.py`, `migrations/versions/0001_initial_schema.py` | 23 tables of section 4 and addendum section 4 after M1; 31 after migrations 0002 to 0005 (market data, compliance evidence, order modification counter). |
 | Single engine | `src/algot/engine/lock.py`, `src/algot/engine/app.py` | Advisory lock, watchdog, `before_order_call()` gate, exit codes. |
 | CLI | `src/algot/cli.py` | `algot config validate`, `algot engine`, `algot data ...` (M2). |
 | Market data (M2) | `src/algot/marketdata/`, `src/algot/broker/{marketdata,kite,fixtures}.py`, `migrations/versions/0002_market_data.py` | Calendar, instruments, F&O membership, corporate actions, historical ingestion with provenance, tick-to-bar builder, live recorder, end-of-day repair, completeness report. Details: [../marketdata.md](../marketdata.md). |
+| OMS and paper engine (M4) | `src/algot/oms/`, `src/algot/engine/{daily,session,commands,ops_cli,paper_cli}.py`, `src/algot/broker/`, `src/algot/alerts/` | Order state, deterministic ids, paper broker, scheduled daily session, breakers, reconciliation, operator commands. Details: [../oms.md](../oms.md), ADR-0021 to 0023. |
+| Compliance (M3) | `src/algot/marketdata/` compliance loaders, `migrations/versions/0004_compliance_evidence.py` | Ban list, price bands, ASM/GSM from the NSE archive; fail closed. [../compliance.md](../compliance.md). |
+| Deployment | `deploy/` | Dockerfile, Compose, `preopen.sh`, systemd units. [../deploy.md](../deploy.md). |
 | CI | `.github/workflows/ci.yml` | ruff (incl. bandit rules), mypy --strict, import-linter, traceability, pip-audit, tests on PostgreSQL 16 with 90% coverage gate, gitleaks, image build. |
 
 ## Schema notes
