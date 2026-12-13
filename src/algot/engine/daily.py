@@ -69,6 +69,7 @@ from algot.marketdata.live import (
 from algot.oms import store
 from algot.oms.manager import InstrumentRef, OrderManager
 from algot.oms.reconcile import reconcile
+from algot.persistence.audit import save_broker_login, save_universe
 from algot.persistence.models import Candle1m, ConfigVersion, Run, table_of
 from algot.settings import Settings
 from algot.strategy.base import Strategy
@@ -261,6 +262,7 @@ class TradingDaemon:
         self.processed = 0  # feed events handled by the session (tests and logs)
         self.iterations = 0  # passes of the session loop
         self._done: set[date] = set()
+        self._token_origin: tuple[str, datetime | None] = ("injected", None)
 
     # ------------------------------------------------------------ defaults
 
@@ -277,8 +279,11 @@ class TradingDaemon:
         if not path.is_absolute():
             path = REPO_ROOT / path
         token = read_access_token(path, fresh_after=fresh_after)
-        if token is None and self.settings.secrets.kite_access_token is not None:
+        if token is not None:
+            self._token_origin = ("file", datetime.fromtimestamp(path.stat().st_mtime, tz=IST))
+        elif self.settings.secrets.kite_access_token is not None:
             token = self.settings.secrets.kite_access_token.get_secret_value() or None
+            self._token_origin = ("env", None)
         return token
 
     # ------------------------------------------------------------ scheduling
@@ -444,7 +449,24 @@ class TradingDaemon:
             if stop.is_set():
                 return None
             raise DayRefused("no Kite access token from today before the entry window ended")
+        source, file_mtime = self._token_origin
+        save_broker_login(
+            self.db,
+            day=day,
+            source=source,
+            token_file_mtime=file_mtime,
+            expires_at=datetime.combine(day + timedelta(days=1), TOKEN_FRESH_FROM, tzinfo=IST),
+            now=self.clock.now(),
+        )
         universe, index_token = self.universe_loader(day)
+        save_universe(
+            self.db,
+            universe,
+            mode=self.mode,
+            run_id=run_id,
+            config_version_id=cv,
+            now=self.clock.now(),
+        )
         if not universe.members:
             raise DayRefused("empty universe (missing data or compliance evidence?)")
         ticks = {t: Decimal(m.ctx.tick_paise) / 100 for t, m in universe.members.items()}

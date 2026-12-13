@@ -58,6 +58,9 @@ services:
     environment:
       ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
     volumes:
+      # Engine log files on the host (logging.dir in config/base.yaml): rotating files that
+      # survive a container re-create. logs/ must belong to uid 10001, like data/ and kite/.
+      - ${ALGOT_HOST_DIR:-../var}/logs:/app/var/logs
       - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
       # Raw tick recordings (paper.record_ticks) land in data/ticks on the host disk.
       - ${ALGOT_HOST_DIR:-../var}/data:/app/var/data

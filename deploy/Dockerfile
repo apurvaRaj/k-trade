@@ -25,7 +25,8 @@ RUN uv sync --no-dev
 # day's Kite token file (ADR-0020). Both are git-ignored and docker-ignored.
 RUN useradd --system --uid 10001 algot \
     && install -d -o algot -g algot -m 0750 /app/var/data \
-    && install -d -o algot -g algot -m 0700 /app/var/kite
+    && install -d -o algot -g algot -m 0700 /app/var/kite \
+    && install -d -o algot -g algot -m 0750 /app/var/logs
 USER algot
 
 # Secrets arrive as ALGOT_* environment variables at run time, never in the image.
