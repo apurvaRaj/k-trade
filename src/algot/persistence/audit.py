@@ -10,7 +10,7 @@ import logging
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import Engine, insert
+from sqlalchemy import Engine, insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from algot.persistence.events import record_event
@@ -58,8 +58,11 @@ def save_universe(
     now: datetime,
 ) -> uuid.UUID | None:
     """Store the day's universe: a snapshot with each member's context, and a
-    UNIVERSE_EXCLUSIONS event with every excluded instrument and its reason. The first
-    snapshot of a (day, config) wins; a restart does not rewrite it."""
+    UNIVERSE_EXCLUSIONS event with every excluded instrument and its reason.
+
+    The event is written on every start (so a refused empty start and a later full restart
+    both show), with the member tokens and the run. The snapshot of a (day, config) is
+    created once; a later start fills in the members if the stored snapshot has none."""
     try:
         snap = table_of(UniverseSnapshot)
         with db.begin() as conn:
@@ -69,9 +72,17 @@ def save_universe(
                 .on_conflict_do_nothing(index_elements=["trade_date", "config_version_id"])
                 .returning(snap.c.id)
             ).scalar_one_or_none()
-            if sid is None:  # already stored by an earlier start of the same day
-                return None
-            if universe.members:
+            if sid is None:
+                sid = conn.execute(
+                    select(snap.c.id).where(
+                        snap.c.trade_date == universe.day,
+                        snap.c.config_version_id == config_version_id,
+                    )
+                ).scalar_one()
+            have = conn.execute(
+                select(UniverseMember.snapshot_id).where(UniverseMember.snapshot_id == sid).limit(1)
+            ).first()
+            if universe.members and have is None:
                 conn.execute(
                     insert(UniverseMember),
                     [
@@ -91,7 +102,7 @@ def save_universe(
                     "mode": mode,
                     "run_id": str(run_id) if run_id else None,
                     "snapshot_id": str(sid),
-                    "members": len(universe.members),
+                    "members": sorted(universe.members),
                     "excluded": len(universe.excluded_by_token),
                     "reason_counts": dict(universe.excluded),
                     "instruments": {

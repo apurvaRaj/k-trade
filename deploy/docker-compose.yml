@@ -53,16 +53,10 @@ services:
     environment:
       ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
     volumes:
-      - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
-      # Engine logs on the host (logging.dir in config/paper.yaml): rotating files that survive
-      # a container re-create. Create logs/ owned by uid 10001, like data/ and kite/.
+      # Engine log files on the host (logging.dir in config/base.yaml): rotating files that
+      # survive a container re-create. logs/ must belong to uid 10001, like data/ and kite/.
       - ${ALGOT_HOST_DIR:-../var}/logs:/app/var/logs
-    # Docker's own copy of stdout, also rotated so it cannot fill the disk.
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "10"
+      - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
     depends_on:
       postgres:
         condition: service_healthy

@@ -29,6 +29,7 @@ from algot.engine.commands import CommandProcessor, command_status, submit_comma
 from algot.engine.daily import DayRefused, PaperDaemon, read_access_token
 from algot.engine.session import _previous_day_blocked
 from algot.marketdata.calendar import NseCalendar
+from algot.persistence.audit import save_universe
 from algot.persistence.models import Event, Order, OrderEvent, Reconciliation, table_of
 from algot.risk.costs import Bucket
 from algot.settings import Settings
@@ -360,6 +361,7 @@ async def test_scheduled_day_on_the_live_feed(db: Engine, settings: Settings) ->
     assert excl["run_id"] == str(run_id)
     assert excl["instruments"] == {"999001": "price", "999002": "not_fo_member"}
     assert excl["reason_counts"] == {"price": 1}
+    assert excl["members"] == [TOKEN]
     ((_, login),) = events(db, ["BROKER_LOGIN"], day)
     assert login["source"] == "injected"
     assert "paper-test-token" not in str(login)
@@ -601,6 +603,31 @@ async def test_empty_universe_is_saved_with_every_reason_then_refused(
     assert "empty universe" in refused["reason"]
     ((_, excl),) = events(db, ["UNIVERSE_EXCLUSIONS"], day)
     assert excl["instruments"] == {"1": "fo_ban"}
+    assert excl["members"] == []
+    # a later start the same day with a full universe fills the snapshot and adds its own event
+    cv = db_config_version(db, settings)
+    sid = save_universe(
+        db, universe(day), mode="paper", run_id=None, config_version_id=cv, now=clock.now()
+    )
+    with db.begin() as conn:
+        n = conn.execute(
+            text("SELECT count(*) FROM universe_members WHERE snapshot_id = :s"), {"s": sid}
+        ).scalar_one()
+    assert n == 1
+    later = events(db, ["UNIVERSE_EXCLUSIONS"], day)
+    assert [p["members"] for _, p in later] == [[], [TOKEN]]
+
+
+def db_config_version(db: Engine, settings: Settings) -> uuid.UUID:
+    with db.begin() as conn:
+        return uuid.UUID(
+            str(
+                conn.execute(
+                    text("SELECT id FROM config_versions WHERE config_hash = :h"),
+                    {"h": settings.config_hash},
+                ).scalar_one()
+            )
+        )
 
 
 async def test_idle_engine_handles_commands_on_a_holiday(db: Engine, settings: Settings) -> None:
