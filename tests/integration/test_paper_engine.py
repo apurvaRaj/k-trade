@@ -9,6 +9,7 @@ the same way every time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import replace
@@ -197,15 +198,32 @@ def make_daemon(
     return daemon
 
 
+STALL_SECONDS = 10.0  # real seconds without simulated progress before a day counts as stuck
+
+
 async def run_day(daemon: PaperDaemon, day: date, stop: asyncio.Event) -> Any:
+    """Run one simulated day, failing only if it stops making progress.
+
+    A whole day takes 10-20 real seconds, more under coverage or a loaded machine, so a
+    fixed deadline on the whole day failed intermittently in full runs. Progress is the
+    simulated clock and the feed events handled; while either moves, the day is not stuck.
+    """
     sd = NseCalendar.load().day(day, "FO")
     task = asyncio.create_task(daemon.run_day(day, sd, stop))
-    try:
-        return await asyncio.wait_for(asyncio.shield(task), 20)
-    except TimeoutError:
-        raise AssertionError(
-            f"stuck at {daemon.clock.now()} it={daemon.iterations} ev={daemon.processed}"
-        ) from None
+    last: tuple[datetime, int] | None = None
+    while True:
+        done, _ = await asyncio.wait({task}, timeout=STALL_SECONDS)
+        if done:
+            return task.result()
+        progress = (daemon.clock.now(), daemon.processed)
+        if progress == last:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            raise AssertionError(
+                f"stuck at {daemon.clock.now()} it={daemon.iterations} ev={daemon.processed}"
+            )
+        last = progress
 
 
 def events(db: Engine, types: Sequence[str], day: date) -> list[tuple[str, dict[str, Any]]]:
