@@ -417,4 +417,15 @@ def test_downgrade_and_upgrade_round_trip(db_url: str, migrated_db: Engine) -> N
     command.downgrade(cfg, "base")
     command.upgrade(cfg, "head")
     with migrated_db.connect() as connection:
-        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0005"
+        assert _exec(connection, "SELECT version_num FROM alembic_version").scalar_one() == "0006"
+
+
+def test_dashboard_role_is_read_only_and_cannot_read_tokens(conn: Connection) -> None:
+    _seed(conn)
+    _exec(conn, "SET LOCAL ROLE algot_dashboard")
+    assert _exec(conn, "SELECT count(*) FROM positions").scalar_one() >= 1
+    _exec(conn, "SELECT count(*) FROM events")
+    _fails(conn, "INSERT INTO commands (command, source) VALUES ('PAUSE', 'api')", ProgrammingError)
+    _fails(conn, "INSERT INTO events (type, occurred_at) VALUES ('X', now())", ProgrammingError)
+    _fails(conn, "UPDATE positions SET state = 'FLAT'", ProgrammingError)
+    _fails(conn, "SELECT access_token_enc FROM broker_sessions", ProgrammingError)
