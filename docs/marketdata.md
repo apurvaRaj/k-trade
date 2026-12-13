@@ -215,7 +215,9 @@ keep their listed hours: NSE sets their auction offsets separately, and they are
 
 ### Please confirm (Raj)
 
-1. **M0 spec v1.0 section 3 says "a session is a normal NSE equity session, 09:15 to 15:30".**
+1. **Decided 13 Dec 2026: option A** (keep the window, use the real 15:15 close). Spec v1.1
+   drafted in `docs/research/m0-research-spec-v1.1.md` section 13 (v1.0 unchanged). Original question:
+   **M0 spec v1.0 section 2 says "a session is a normal NSE equity session, 09:15 to 15:30".**
    For the whole research universe (F&O stocks) that was false from 3 Aug to 4 Dec 2026:
    continuous trading ended 15:15 and the official close came from the auction. Pick one,
    which makes spec v1.1: (a) define the session per stock from the calendar's close rules,
@@ -234,7 +236,12 @@ keep their listed hours: NSE sets their auction offsets separately, and they are
    `SESSION_BARS`, the prior-close lock check in `backtest/db.py`). For F&O stocks in the window
    the last bar is 15:14, and RVOL's 95% session-completeness rule passes at 360/375 only by a
    small margin. Not changed here; it follows the decision in item 1.
-5. **Record the NSE circular number** for the 7 Dec change (3 Dec 2026, cash segment) in
+5. **Code follow-ups for spec v1.1** (not in this PR; needed before any real-data run):
+   `strategy/base.py` `SESSION_BARS` (375) and `backtest/runner.py` loop over a fixed 375-bar
+   day and `AUTO_SQUARE_OFF_IDX` (15:25); `backtest/db.py` checks a prior-close lock at a fixed
+   15:29; `SPEC_VERSION` stays "1.0" until these follow the calendar, then becomes "1.1".
+   The synthetic golden tests use 2025 dates and should not change.
+6. **Record the NSE circular number** for the 7 Dec change (3 Dec 2026, cash segment) in
    `nse_calendar.yaml`; it came from news reports, not the NSE page itself.
 
 ## Open items
