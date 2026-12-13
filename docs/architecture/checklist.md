@@ -9,7 +9,7 @@ the addendum.
 | M1 Foundation | Done: merged 7 Dec 2026, CI green | See below |
 | M2 Market data | Built and merged; real-data gate waits for Kite keys | See [../marketdata.md](../marketdata.md) |
 | M3 Research and backtest | Engine merged; compliance loaders in review (PR #7); real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
-| M4 Trading engine (paper) | In progress: M4a and M4b built; M4c next | [oms.md](../oms.md) |
+| M4 Trading engine (paper) | In progress: M4a, M4b and M4c built; some M4 rows still `planned` (see oms.md) | [oms.md](../oms.md) |
 | M5 Production readiness | Not started | Includes Zerodha written confirmations |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |
 | M7 Small live | Not started | |
@@ -47,11 +47,13 @@ traceability row is `tested`.
 - [x] M4a: runtime pre-trade risk with working and UNKNOWN orders, hard ceilings re-checked
 - [x] M4a: venture-stop latch and daily ledger
 - [x] M4b: trading session, target/time/flatten exits with the ladder, day-end escalation, session close from the calendar, `algot paper replay`
-- [ ] M4c: live feed in the engine, breakers, kill switch, alerts sender, reconciliation, rate limiter
+- [x] M4c: live feed in the engine (scheduled daily session, restart resume), breakers, kill switch via `commands` and `algot ops`, alerts sender, reconciliation, rate limiter (ADR-0023)
+- [ ] M4 rows still `planned`: FR-02 (universe), FR-06/FR-07 (many signals on one bar), FR-08 (late fill after cancel), NFR-03 (latency replay), NFR-09 (correlation id), A-ONE-EXIT-ORDER (stop fills during a target modify), A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT
 
 ## Carried forward
 
 - M2: create candle partitions before backfill (`algot_create_candle_partition`).
 - M4: decide the write path for the Kite login callback (the API role may insert only into
-  `commands`; see ADR-0012); add the venture-stop latch and engine start-up reconciliation.
+  `commands`; see ADR-0012). The venture-stop latch (M4a) and start-up reconciliation (M4c)
+  are built.
 - M5: login users for the three group roles; WAL archiving and restore test.

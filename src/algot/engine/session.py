@@ -40,6 +40,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import Engine, and_, func, insert, select
 
+from algot.alerts.outbox import Severity, event_with_alert
 from algot.backtest.universe import DayUniverse, Member
 from algot.broker.marketdata import FeedEvent, FeedTicks
 from algot.broker.paper import PaperBroker
@@ -50,6 +51,7 @@ from algot.oms import store
 from algot.oms.manager import OrderManager
 from algot.persistence.events import record_event
 from algot.persistence.models import AlertOutbox, Event, table_of
+from algot.risk.breakers import LATCHING, BreakerInputs, BreakerLimits, next_active, tripped
 from algot.risk.costs import CostModel
 from algot.risk.pretrade import (
     EngineFlags,
@@ -69,6 +71,20 @@ IST = ZoneInfo("Asia/Kolkata")
 CLOSE_MARGIN = timedelta(minutes=5)
 BLOCK_EVENT = "NEXT_SESSION_BLOCKED"
 UNBLOCK_EVENT = "NEXT_SESSION_UNBLOCKED"
+KILL_EVENT = "KILL_SWITCH"
+PAUSE_EVENT = "ENTRIES_PAUSED"
+RESUME_EVENT = "ENTRIES_RESUMED"
+TRIP_EVENT = "BREAKER_TRIPPED"
+CLEAR_EVENT = "BREAKER_CLEARED"
+CONTROL_EVENTS = (KILL_EVENT, PAUSE_EVENT, RESUME_EVENT, TRIP_EVENT)
+CRITICAL_BREAKERS = frozenset(
+    {"daily_loss", "mismatch", "unknown_order", "foreign_positions", "queue_overflow"}
+)
+BREAKER_CHECK_EVERY = timedelta(seconds=1)
+
+
+class CommandRejected(Exception):
+    """An operator command that cannot be applied now (the reason is the message)."""
 
 
 class SessionRefused(Exception):
@@ -165,6 +181,7 @@ class TradingSession:
         run_mode: str = "paper",
         index_token: int | None = None,
         cost_model: CostModel | None = None,
+        breaker_check_every: timedelta = BREAKER_CHECK_EVERY,
     ) -> None:
         self.db = db
         self.oms = oms
@@ -193,6 +210,24 @@ class TradingSession:
         self._flattened = False
         self._escalated = False
         self._blocked_reason: str | None = None
+        # Operator controls and breakers (M4c). The engine sets ``reconciled`` False until the
+        # start-up reconciliation has run; replays have no broker account to reconcile.
+        self.breakers: dict[str, str] = {}
+        self.paused = False
+        self.killed = False
+        self.reconciled = True
+        self.mismatch = False
+        self.foreign = False
+        self._operator_cleared: frozenset[str] = frozenset()
+        self._breaker_checked_at: datetime | None = None
+        self.breaker_check_every = breaker_check_every
+        self.breaker_limits = BreakerLimits(
+            daily_loss_cap=cfg.risk.daily_loss_cap_inr,
+            max_consecutive_losses=cfg.risk.max_consecutive_losses,
+            max_orders_per_day=cfg.risk.max_orders_per_day,
+            data_stale_seconds=cfg.risk.data_stale_seconds,
+            unknown_order_seconds=cfg.risk.unknown_order_breaker_seconds,
+        )
 
     # ================================================================ lifecycle
 
@@ -203,6 +238,7 @@ class TradingSession:
         with self.db.begin() as conn:
             if _previous_day_blocked(conn, self.plan.day, self.run_mode):
                 self._blocked_reason = "previous_day_unresolved"
+            self._restore_controls(conn)
             record_event(
                 conn,
                 "SESSION_START",
@@ -212,6 +248,9 @@ class TradingSession:
                     "instruments": len(self.universe.members),
                     "strategies": [f"{s.family}:{s.side.value}" for s in self.strategies],
                     "blocked": self._blocked_reason,
+                    "killed": self.killed,
+                    "paused": self.paused,
+                    "breakers": sorted(self.breakers),
                     "close_at": self.plan.close_at.isoformat(),
                 },
                 self.now(),
@@ -434,6 +473,7 @@ class TradingSession:
             for pos in list(self.open.values()):
                 if pos.exit_reason is None:
                     await self._start_exit(pos, "flatten")
+        await self.check_breakers()
         if now >= self.plan.escalate_at and not self._escalated:
             self._escalated = True
             await self.oms.sync()
@@ -477,6 +517,249 @@ class TradingSession:
                 self._ledger(conn)
                 self._check_venture(conn)
 
+    # ================================================================ breakers (FR-13)
+
+    def _control_event(
+        self,
+        conn: Any,
+        type_: str,
+        payload: dict[str, Any],
+        *,
+        severity: Severity | None = None,
+        body: str | None = None,
+    ) -> int:
+        full = {"day": self.plan.day.isoformat(), "mode": self.run_mode, **payload}
+        # Replays (backtest-mode runs) record the event but never alert the operator.
+        if severity is None or body is None or self.run_mode not in ("paper", "live"):
+            return record_event(conn, type_, full, self.now())
+        return event_with_alert(conn, type_, full, self.now(), severity=severity, body=body)
+
+    async def check_breakers(self, *, force: bool = False) -> None:
+        """Trip or clear breakers from the measured state (at most once a second live; once a
+        simulated minute in replays, which run a day in seconds)."""
+        now = self.now()
+        if (
+            not force
+            and self._breaker_checked_at is not None
+            and now - self._breaker_checked_at < self.breaker_check_every
+        ):
+            return
+        self._breaker_checked_at = now
+        exp = self._exposure()
+        with self.db.begin() as conn:
+            unknown_at = store.oldest_unknown_at(conn, self.oms.run_id)
+        inputs = BreakerInputs(
+            day_pnl=exp.realised_today + exp.unrealised,
+            consecutive_losses=exp.consecutive_losses,
+            orders_today=exp.orders_today,
+            seconds_since_tick=None
+            if self.last_tick_at is None
+            else (now - self.last_tick_at).total_seconds(),
+            market_open=self.plan.open_at <= now < self.plan.close_at,
+            oldest_unknown_seconds=None
+            if unknown_at is None
+            else max(0.0, (now - unknown_at).total_seconds()),
+            mismatch=self.mismatch,
+            foreign_positions=self.foreign,
+        )
+        self._apply_breakers(tripped(inputs, self.breaker_limits))
+
+    def trip(self, name: str, reason: str) -> None:
+        """Trip a latching breaker that has no measured input (the event queue overflow)."""
+        if name in self.breakers:
+            return
+        self._record_breakers({name: reason}, [])
+        self.breakers[name] = reason
+
+    def _apply_breakers(self, now_tripped: dict[str, str]) -> None:
+        active, trips, cleared = next_active(
+            self.breakers, now_tripped, operator_cleared=self._operator_cleared
+        )
+        self._operator_cleared = frozenset()
+        if not trips and not cleared:
+            return
+        self.breakers = active
+        self._record_breakers(trips, cleared)
+
+    def _record_breakers(self, trips: dict[str, str], cleared: list[str]) -> None:
+        with self.db.begin() as conn:
+            for name, reason in sorted(trips.items()):
+                sev: Severity = "CRITICAL" if name in CRITICAL_BREAKERS else "WARNING"
+                self._control_event(
+                    conn,
+                    TRIP_EVENT,
+                    {"breaker": name, "reason": reason, "latching": name in LATCHING},
+                    severity=sev,
+                    body=f"Breaker {name} tripped ({self.run_mode}): {reason}; entries blocked",
+                )
+                log.warning("breaker tripped", extra={"breaker": name, "reason": reason})
+            for name in cleared:
+                self._control_event(conn, CLEAR_EVENT, {"breaker": name})
+                log.info("breaker cleared", extra={"breaker": name})
+
+    def on_reconciliation(self, *, mismatch: bool, foreign: bool) -> None:
+        """The engine reports each reconciliation; the next breaker check acts on it."""
+        self.reconciled = True
+        self.mismatch = mismatch
+        self.foreign = foreign
+        self._breaker_checked_at = None
+
+    # ================================================================ operator commands (FR-12)
+
+    async def command(self, name: str, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Apply an operator command. Raises CommandRejected when it cannot apply."""
+        reason = str(params.get("reason", ""))[:200]
+        if name == "kill":
+            return await self._kill(reason)
+        if name == "flatten":
+            self.paused = True
+            n = await self._exit_all("flatten_command")
+            with self.db.begin() as conn:
+                self._control_event(
+                    conn,
+                    PAUSE_EVENT,
+                    {"reason": reason, "by": "flatten"},
+                    severity="WARNING",
+                    body=f"Flatten requested: exiting {n} position(s); entries paused",
+                )
+            return {"exiting": n, "paused": True}
+        if name == "pause":
+            self.paused = True
+            with self.db.begin() as conn:
+                self._control_event(
+                    conn,
+                    PAUSE_EVENT,
+                    {"reason": reason},
+                    severity="WARNING",
+                    body="Entries paused by the operator; open positions keep their stops",
+                )
+            return {"paused": True}
+        if name == "resume":
+            if self.killed:
+                raise CommandRejected("killed for today; the next session needs 'unblock'")
+            self.paused = False
+            # A mismatch breaker clears only if the latest reconciliation was clean.
+            self._operator_cleared = frozenset({"mismatch"})
+            with self.db.begin() as conn:
+                self._control_event(
+                    conn,
+                    RESUME_EVENT,
+                    {"reason": reason},
+                    severity="INFO",
+                    body="Entries resumed by the operator",
+                )
+            self._breaker_checked_at = None
+            await self.check_breakers()
+            return {"paused": False, "breakers": sorted(self.breakers)}
+        if name == "unblock":
+            cleared = self._blocked_reason
+            self._blocked_reason = None
+            return {"cleared_today": cleared}
+        raise CommandRejected(f"unknown command {name!r}")
+
+    async def _kill(self, reason: str) -> dict[str, Any]:
+        first = not self.killed
+        self.killed = True
+        self.paused = True
+        if first:
+            with self.db.begin() as conn:
+                payload = {"reason": reason, "positions": [str(p) for p in self.open]}
+                self._control_event(
+                    conn,
+                    KILL_EVENT,
+                    payload,
+                    severity="CRITICAL",
+                    body=f"KILL switch: exiting {len(self.open)} position(s), no entries today; "
+                    "next session blocked until 'algot ops unblock'",
+                )
+                self._control_event(conn, BLOCK_EVENT, {"by": "kill", **payload})
+        n = await self._exit_all("kill")
+        return {"exiting": n, "killed": True}
+
+    async def _exit_all(self, reason: str) -> int:
+        n = 0
+        for pos in list(self.open.values()):
+            if pos.exit_reason is None:
+                await self._start_exit(pos, reason)
+                n += 1
+        self._drop_closed()
+        return n
+
+    def _restore_controls(self, conn: Any) -> None:
+        """Today's kill, pause and latching breakers survive a restart of the session."""
+        events = table_of(Event)
+        rows = conn.execute(
+            select(events.c.type, events.c.payload)
+            .where(
+                and_(
+                    events.c.type.in_(CONTROL_EVENTS),
+                    events.c.payload["mode"].astext == self.run_mode,
+                    events.c.payload["day"].astext == self.plan.day.isoformat(),
+                )
+            )
+            .order_by(events.c.id)
+        ).all()
+        for type_, payload in rows:
+            if type_ == KILL_EVENT:
+                self.killed = self.paused = True
+            elif type_ == PAUSE_EVENT:
+                self.paused = True
+            elif type_ == RESUME_EVENT and not self.killed:
+                self.paused = False
+            elif type_ == TRIP_EVENT and payload.get("breaker") in LATCHING:
+                self.breakers[str(payload["breaker"])] = str(payload.get("reason", ""))
+
+    # ================================================================ restart (NFR-04)
+
+    def resume(self, bars_today: Sequence[LiveBar]) -> int:
+        """Rebuild the session's memory after a restart: open positions, the one-try-a-day
+        keys, and the strategies' state from today's stored live bars. Returns positions."""
+        with self.db.begin() as conn:
+            self.taken |= store.approved_signal_keys(conn, self.oms.run_id)
+            rows = store.open_position_signals(conn, self.oms.run_id)
+        for r in rows:
+            f = r.features if isinstance(r.features, dict) else {}
+            member = self.universe.members.get(int(r.instrument_token))
+            if member is None:
+                log.error("open position on an instrument outside today's universe")
+                continue
+            p = EntryProposal(
+                family=str(f.get("family", "")),
+                token=int(r.instrument_token),
+                side=Side(r.intended_side),
+                signal_ts=r.bar_ts,
+                ref_price=float(r.entry),
+                limit_price=float(f.get("limit", r.entry)),
+                stop_trigger=float(r.stop),
+                stop_limit=float(f.get("stop_limit", r.stop)),
+                target=None if r.target is None else float(r.target),
+                time_exit=time.fromisoformat(str(f.get("time_exit", "15:10:00"))),
+                priority=float(f.get("priority", 0)),
+            )
+            pos = _Open(r.id, p, member)
+            if r.state in ("EXITING", "FLATTENING"):
+                pos.exit_reason = "resumed"
+                pos.last_step_at = self.now()
+            self.open[r.id] = pos
+        by_minute: dict[datetime, dict[int, Bar]] = defaultdict(dict)
+        for b in bars_today:
+            by_minute[b.ts][b.instrument_token] = _to_domain(b)
+        for ts in sorted(by_minute):
+            self._done_minutes.add(ts)
+            minute = by_minute[ts]
+            index_bar = minute.pop(self.index_token, None) if self.index_token else None
+            for strat in self.strategies:
+                strat.on_bar_close(ts.astimezone(IST), minute, index_bar)  # past: not traded
+        with self.db.begin() as conn:
+            self._control_event(
+                conn,
+                "SESSION_RESUMED",
+                {"positions": [str(p) for p in self.open], "bars": len(bars_today)},
+                severity="WARNING",
+                body=f"Engine restarted mid-session: {len(self.open)} open position(s) resumed",
+            )
+        return len(self.open)
+
     # ================================================================ risk inputs
 
     def _exposure(self) -> Exposure:
@@ -497,8 +780,24 @@ class TradingSession:
         )
         with self.db.begin() as conn:
             latched = store.venture_latched(conn, self.run_mode)
-        breakers = frozenset({self._blocked_reason}) if self._blocked_reason else frozenset()
-        return EngineFlags(venture_latched=latched, data_stale=stale, breakers=breakers)
+        return EngineFlags(
+            venture_latched=latched,
+            data_stale=stale,
+            breakers=frozenset(self.blocks()),
+            foreign_positions=self.foreign,
+            unreconciled=not self.reconciled,
+        )
+
+    def blocks(self) -> set[str]:
+        """Everything that refuses new entries right now, besides the per-entry checks."""
+        out = set(self.breakers)
+        if self._blocked_reason:
+            out.add(self._blocked_reason)
+        if self.paused:
+            out.add("paused")
+        if self.killed:
+            out.add("killed")
+        return out
 
     def _ledger(self, conn: Any) -> None:
         if self.run_mode not in ("paper", "live"):
@@ -568,7 +867,9 @@ def _jsonable(v: object) -> bool:
 
 __all__ = [
     "BLOCK_EVENT",
+    "KILL_EVENT",
     "UNBLOCK_EVENT",
+    "CommandRejected",
     "SessionPlan",
     "SessionRefused",
     "SessionStats",

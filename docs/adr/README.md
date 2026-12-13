@@ -26,3 +26,4 @@ Accepted with the v2.1 proposal and v2.1.1 addendum, approved by Raj on 7 Dec 20
 | [0020](0020-cli-kite-login-for-data-jobs.md) | Daily Kite login from the command line for market-data jobs, until the ADR-0012 callback exists (M4) |
 | [0021](0021-paper-broker.md) | Paper trading through a PaperBroker behind the broker order interface; no Kite order adapter in M4; raw ticks not stored in paper (M4) |
 | [0022](0022-modification-cap.md) | Kite's 25-modification cap: count when sent, replace the stop at a soft cap of 20, one live exit-side order per position (M4) |
+| [0023](0023-scheduled-paper-engine.md) | Scheduled daily paper session in the engine; operator commands via `commands`; breakers; reconciliation at start-up, every minute and end of day; restart rebuilds the paper exchange from the database; rate limiter (M4) |

@@ -78,7 +78,9 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>. PR #7 branch:
    holdout only if the walk-forward gate passes. ORB first; if it fails, VWAP pullback
    inside the 12-week research budget, or the venture stops (spec section 10). Full grid
    runtime ~2 h ORB, ~6 h VWAP: run on the VPS or a local machine, not CI.
-5. **M4 trading engine (paper)** can be built in parallel with step 4: OMS with the order
+5. **M4 trading engine (paper)**: M4a and M4b merged; M4c (scheduled paper engine on the
+   live feed, kill switch via `algot ops`, breakers, alerts, reconciliation, rate limiter,
+   ADR-0023) in review; some M4 traceability rows remain (docs/oms.md point 16). Scope: OMS with the order
    state machine (four fields, UNKNOWN as live, ADR-0006/0013), one protective stop per
    position and exits by modifying it (ADR-0014), partial fills, pre-trade risk with
    exposure including working and UNKNOWN orders, breakers, kill switch (Telegram, CLI, API),

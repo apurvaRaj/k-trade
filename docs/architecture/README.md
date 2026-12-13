@@ -67,3 +67,4 @@ that every grant is visible in a migration.
 | 4 | Lock lost while running: nothing further placed |
 | 5 | Database unreachable or failed |
 | 6 | Schema not at the migration head |
+| 7 | The trading service (paper session scheduler) failed; a restart resumes the day's run (ADR-0023) |

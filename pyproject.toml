@@ -103,7 +103,10 @@ forbidden_modules = ["algot.broker", "algot.persistence", "algot.engine", "sqlal
 [[tool.importlinter.contracts]]
 name = "Only the engine wires things together"
 type = "forbidden"
-source_modules = ["algot.persistence", "algot.broker", "algot.observability", "algot.settings"]
+source_modules = [
+    "algot.persistence", "algot.broker", "algot.observability", "algot.settings", "algot.alerts",
+    "algot.oms",
+]
 forbidden_modules = ["algot.engine"]
 
 [[tool.importlinter.contracts]]

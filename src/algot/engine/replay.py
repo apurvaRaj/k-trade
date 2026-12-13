@@ -51,6 +51,7 @@ from algot.strategy.base import Strategy
 SCRATCH_SUFFIXES = ("_test", "_scratch")
 CLOCK_STEP = timedelta(seconds=1)
 PREOPEN_TICK = time(9, 8)
+REPLAY_BREAKER_CHECK = timedelta(minutes=1)
 
 
 class ReplayError(Exception):
@@ -249,6 +250,7 @@ async def run_replay_day(
         now=clock.now,
         run_mode="backtest",
         index_token=index_token,
+        breaker_check_every=REPLAY_BREAKER_CHECK,
     )
     session.start()
     last = clock.now()

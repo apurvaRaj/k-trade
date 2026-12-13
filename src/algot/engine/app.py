@@ -1,8 +1,10 @@
-"""Engine process skeleton (M1): boot, take the single-engine lock, verify the schema, run
-until stopped, shut down cleanly.
+"""Engine process: boot, take the single-engine lock, verify the schema, run until stopped,
+shut down cleanly.
 
-Start-up order matters: a new instance does nothing until it holds the lock. M4 adds
-start-up reconciliation after the schema check and before any trading.
+Start-up order matters: a new instance does nothing until it holds the lock. In paper mode
+(M4c) the engine then runs the scheduled daily paper session (``engine.daily``), whose own
+start-up reconciliation comes before any entry, and the alert sender runs beside it. Live
+mode trades nothing before M6: there is no Kite order adapter (ADR-0021).
 """
 
 from __future__ import annotations
@@ -13,11 +15,13 @@ import logging
 import signal
 from collections.abc import Callable
 from enum import IntEnum
+from typing import Any, Protocol
 
 import psycopg
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from algot.alerts.sender import AlertSender, channel_from_settings
 from algot.clock import Clock, WallClock
 from algot.engine.lock import EngineLock, LockLostError, LockNotAcquiredError
 from algot.persistence.db import (
@@ -40,6 +44,13 @@ class ExitCode(IntEnum):
     LOCK_LOST = 4
     DATABASE_ERROR = 5
     SCHEMA_NOT_CURRENT = 6
+    SESSION_ERROR = 7  # the trading service failed; a restart resumes the day's run
+
+
+class Service(Protocol):
+    """A long-running part of the engine (the paper session scheduler)."""
+
+    async def run(self, stop: asyncio.Event) -> None: ...
 
 
 class EngineApp:
@@ -50,12 +61,16 @@ class EngineApp:
         lock: EngineLock,
         db_engine: Engine,
         clock: Clock | None = None,
+        service_factory: Callable[[EngineApp], Service] | None = None,
+        alert_sender: AlertSender | None = None,
     ) -> None:
         self.settings = settings
         self.lock = lock
         self.db_engine = db_engine
         self.clock: Clock = clock or WallClock()
         self._lock_lost = asyncio.Event()
+        self._service_factory = service_factory
+        self._alert_sender = alert_sender
 
     async def before_order_call(self) -> None:
         """Gate in front of every broker order call (place, modify, cancel).
@@ -122,13 +137,41 @@ class EngineApp:
                 asyncio.create_task(self._watch_lock(), name="lock-watchdog"),
                 asyncio.create_task(self._heartbeat(), name="heartbeat"),
             ]
+            if self._alert_sender is not None:
+                poll = self.settings.config.alerts.poll_seconds
+                tasks.append(asyncio.create_task(self._alert_sender.run(poll), name="alerts"))
+            service_stop = asyncio.Event()
+            service: asyncio.Task[None] | None = None
+            if self._service_factory is not None:
+                svc = self._service_factory(self)
+                service = asyncio.create_task(svc.run(service_stop), name="trading")
             stop_wait = asyncio.create_task(stop.wait(), name="stop")
             lost_wait = asyncio.create_task(self._lock_lost.wait(), name="lock-lost")
-            await asyncio.wait({stop_wait, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+            waits: set[asyncio.Task[Any]] = {stop_wait, lost_wait}
+            if service is not None:
+                waits.add(service)
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
             stop_wait.cancel()
             lost_wait.cancel()
+            service_failed = False
+            if service is not None:
+                service_stop.set()
+                try:
+                    timeout = self.settings.config.engine.shutdown_timeout_seconds
+                    await asyncio.wait_for(asyncio.shield(service), timeout)
+                except TimeoutError:
+                    service.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await service
+                except LockLostError:
+                    self._on_lock_lost()
+                except Exception:
+                    log.exception("trading service failed")
+                    service_failed = True
             if self._lock_lost.is_set():
                 return ExitCode.LOCK_LOST
+            if service_failed:
+                return ExitCode.SESSION_ERROR
             log.info("engine stopping on request")
             return ExitCode.OK
         finally:
@@ -141,12 +184,36 @@ class EngineApp:
             log.info("engine stopped")
 
 
+def _paper_service(app: EngineApp) -> Service:
+    from algot.engine.daily import PaperDaemon
+
+    return PaperDaemon(app.settings, app.db_engine, clock=app.clock, gate=app.before_order_call)
+
+
 def build_engine_app(settings: Settings) -> EngineApp:
     url = settings.require_database_url()
+    db_engine = create_db_engine(url)
+    clock = WallClock()
+    secrets = settings.secrets
+    bot = secrets.telegram_bot_token.get_secret_value() if secrets.telegram_bot_token else None
+    alerts = settings.config.alerts
+    sender = AlertSender(
+        db_engine,
+        channel_from_settings(bot, alerts.telegram_chat_id),
+        now=clock.now,
+        max_attempts=alerts.max_attempts,
+        backoff_seconds=alerts.backoff_seconds,
+        max_backoff_seconds=alerts.max_backoff_seconds,
+    )
+    if settings.config.environment != "paper":
+        log.warning("no trading service in %s mode before M6", settings.config.environment)
     return EngineApp(
         settings,
         lock=EngineLock(libpq_url(url)),
-        db_engine=create_db_engine(url),
+        db_engine=db_engine,
+        clock=clock,
+        service_factory=_paper_service if settings.config.environment == "paper" else None,
+        alert_sender=sender,
     )
 
 

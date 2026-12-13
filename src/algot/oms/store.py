@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import Connection, and_, func, insert, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from algot.broker.orders import BrokerTrade, OrderRequest
+from algot.broker.orders import BrokerOrder, BrokerStatus, BrokerTrade, OrderRequest
 from algot.oms.positions import Fill, PositionBook, book
 from algot.oms.state import OrderState
 from algot.persistence.events import record_event
@@ -656,3 +656,116 @@ __all__ = [
     "upsert_daily_ledger",
     "venture_latched",
 ]
+
+
+# ---------------------------------------------------------------- restart
+
+
+def broker_view(conn: Connection, run_id: uuid.UUID) -> tuple[list[BrokerOrder], list[BrokerTrade]]:
+    """The run's acknowledged orders and executions as the broker would report them.
+
+    Used to rebuild the in-process paper exchange after a restart (ADR-0023).
+    """
+    orders = conn.execute(
+        select(ORDERS).where(and_(ORDERS.c.run_id == run_id, ORDERS.c.broker_order_id.is_not(None)))
+    ).all()
+    out_orders: list[BrokerOrder] = []
+    for r in orders:
+        status: BrokerStatus = r.broker_status or (
+            "TRIGGER_PENDING" if r.order_type == "SL" else "OPEN"
+        )
+        out_orders.append(
+            BrokerOrder(
+                broker_order_id=r.broker_order_id,
+                tag=r.tag,
+                instrument_token=int(r.instrument_token),
+                transaction_type=r.transaction_type,
+                order_type=r.order_type,
+                status=status,
+                qty=int(r.qty),
+                filled_qty=int(r.filled_qty),
+                limit_price=Decimal(r.limit_price),
+                trigger_price=None if r.trigger_price is None else Decimal(r.trigger_price),
+                modifications=int(r.modify_count),
+                updated_at=r.updated_at,
+            )
+        )
+    rows = conn.execute(
+        select(
+            EXECUTIONS.c.broker_trade_id,
+            ORDERS.c.broker_order_id,
+            ORDERS.c.instrument_token,
+            ORDERS.c.transaction_type,
+            EXECUTIONS.c.signed_qty,
+            EXECUTIONS.c.price,
+            EXECUTIONS.c.exchange_ts,
+        )
+        .join(ORDERS, ORDERS.c.id == EXECUTIONS.c.order_id)
+        .where(ORDERS.c.run_id == run_id)
+        .order_by(EXECUTIONS.c.exchange_ts, EXECUTIONS.c.id)
+    ).all()
+    trades = [
+        BrokerTrade(
+            trade_id=r[0],
+            broker_order_id=r[1],
+            instrument_token=int(r[2]),
+            transaction_type=r[3],
+            qty=abs(int(r[4])),
+            price=Decimal(r[5]),
+            exchange_ts=r[6],
+        )
+        for r in rows
+    ]
+    return out_orders, trades
+
+
+def oldest_unknown_at(conn: Connection, run_id: uuid.UUID) -> datetime | None:
+    """When the oldest order still UNKNOWN (submission or last action) last changed."""
+    value = conn.execute(
+        select(func.min(ORDERS.c.updated_at)).where(
+            and_(
+                ORDERS.c.run_id == run_id,
+                or_(ORDERS.c.submission == "UNKNOWN", ORDERS.c.pending_outcome == "UNKNOWN"),
+            )
+        )
+    ).scalar_one()
+    return value if isinstance(value, datetime) else None
+
+
+def open_position_signals(conn: Connection, run_id: uuid.UUID) -> list[Any]:
+    """Open positions of the run with the signal that opened them (restart)."""
+    return list(
+        conn.execute(
+            select(
+                POSITIONS.c.id,
+                POSITIONS.c.state,
+                POSITIONS.c.instrument_token,
+                POSITIONS.c.intended_side,
+                SIGNALS.c.bar_ts,
+                SIGNALS.c.entry,
+                SIGNALS.c.stop,
+                SIGNALS.c.target,
+                SIGNALS.c.features,
+            )
+            .join(DECISIONS, DECISIONS.c.id == POSITIONS.c.risk_decision_id)
+            .join(SIGNALS, SIGNALS.c.id == DECISIONS.c.signal_id)
+            .where(
+                and_(POSITIONS.c.run_id == run_id, POSITIONS.c.state.not_in(OPEN_POSITION_STATES))
+            )
+        ).all()
+    )
+
+
+def approved_signal_keys(conn: Connection, run_id: uuid.UUID) -> set[tuple[str, int]]:
+    """(family, instrument) pairs that already used their one try today (restart): every
+    signal that reached sizing, approved or not, as the session counts them."""
+    rows = conn.execute(
+        select(SIGNALS.c.features["family"].astext, SIGNALS.c.instrument_token, DECISIONS.c.reason)
+        .join(DECISIONS, DECISIONS.c.signal_id == SIGNALS.c.id)
+        .where(SIGNALS.c.run_id == run_id)
+    ).all()
+    return {
+        (str(r[0]), int(r[1]))
+        for r in rows
+        if r[0] is not None and (r[2] is None or str(r[2]).startswith(("sizing:", "risk:")))
+    }
