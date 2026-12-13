@@ -67,7 +67,7 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   after a good dump, so a failing backup never deletes old ones. `pg_dump` runs under `nice 19 ionice -c3` inside the container, and it refuses to start with under 3 GB free (`ALGOT_BACKUP_MIN_FREE_GB`), deleting nothing. It
   does not block writers and is independent of the engine, so a failure cannot stop trading; it
   only fails its own unit: `journalctl -u algot-backup-db`. Same for paper and live.
-- Measured 13 Dec 2026: database 14 GB, one dump 406 MB, disk 29 GB with 8 GB free. A **restore test needs about 14 GB** and cannot run on this disk; do it on another machine or a bigger volume.
+- Measured 13 Dec 2026: database 14 GB, one dump 878 MB, disk 29 GB with 8 GB free. A **restore test needs about 14 GB** and cannot run on this disk; do it on another machine or a bigger volume.
 - Dumps are on the same disk (30 GB) as the database. Copy them off the instance (S3 or similar)
   before relying on them; that is not set up yet and needs Raj's choice of bucket.
 - **Restore** (to a scratch database first): `sudo docker compose -f deploy/docker-compose.yml
