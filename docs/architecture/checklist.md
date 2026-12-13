@@ -9,7 +9,7 @@ the addendum.
 | M1 Foundation | Done: merged 7 Dec 2026, CI green | See below |
 | M2 Market data | Built and merged; real-data gate waits for Kite keys | See [../marketdata.md](../marketdata.md) |
 | M3 Research and backtest | Engine merged; compliance loaders in review (PR #7); real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
-| M4 Trading engine (paper) | In progress: M4a (OMS, paper broker, runtime risk) | [oms.md](../oms.md) |
+| M4 Trading engine (paper) | In progress: M4a and M4b built; M4c next | [oms.md](../oms.md) |
 | M5 Production readiness | Not started | Includes Zerodha written confirmations |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |
 | M7 Small live | Not started | |
@@ -46,8 +46,8 @@ traceability row is `tested`.
 - [x] M4a: modification cap and one live exit-side order per position (ADR-0022, migration 0005)
 - [x] M4a: runtime pre-trade risk with working and UNKNOWN orders, hard ceilings re-checked
 - [x] M4a: venture-stop latch and daily ledger
-- [ ] M4b: engine loop, time exits, flatten, day-end escalation, session close from the calendar
-- [ ] M4c: breakers, kill switch, alerts outbox, reconciliation, rate limiter
+- [x] M4b: trading session, target/time/flatten exits with the ladder, day-end escalation, session close from the calendar, `algot paper replay`
+- [ ] M4c: live feed in the engine, breakers, kill switch, alerts sender, reconciliation, rate limiter
 
 ## Carried forward
 

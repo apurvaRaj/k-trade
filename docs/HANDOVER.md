@@ -24,7 +24,7 @@ order**. The next real step is the research gate on real data; the next build st
 | M3 Research backtests | Engine merged 11 Dec (PR #6), tested on synthetic data only | [backtest.md](backtest.md) |
 | M3 Compliance loaders | **PR #7 open for Raj's review** (F&O ban, ASM/GSM, price bands; fail closed; ADR-0019, migration 0004) | `docs/compliance.md` on PR #7 |
 | M3 research gate (real data) | Blocked, see "Blockers" | |
-| M4 Trading engine (paper) | M4a (OMS, paper broker, runtime risk) in review; M4b, M4c next | [oms.md](oms.md) |
+| M4 Trading engine (paper) | M4a (PR #22) and M4b (paper session, replay) in review; M4c next | [oms.md](oms.md) |
 | M5 Production readiness | Not started | |
 | M6 Paper trading + broker execution acceptance | Not started | |
 | M7 Small live | Not started; needs Raj's explicit yes | |

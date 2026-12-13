@@ -453,6 +453,20 @@ def open_position_ids(conn: Connection, run_id: uuid.UUID) -> list[uuid.UUID]:
     return [r[0] for r in rows]
 
 
+def open_position_marks(conn: Connection, run_id: uuid.UUID) -> list[tuple[int, int, Decimal]]:
+    """(instrument token, signed net quantity, average entry) of positions holding shares."""
+    rows = conn.execute(
+        select(POSITIONS.c.instrument_token, POSITIONS.c.net_qty, POSITIONS.c.avg_entry).where(
+            and_(
+                POSITIONS.c.run_id == run_id,
+                POSITIONS.c.net_qty != 0,
+                POSITIONS.c.avg_entry.is_not(None),
+            )
+        )
+    ).all()
+    return [(int(r[0]), int(r[1]), Decimal(r[2])) for r in rows]
+
+
 # ---------------------------------------------------------------- exposure and ledgers
 
 
@@ -626,6 +640,7 @@ __all__ = [
     "measure_exposure",
     "next_exit_seq",
     "open_position_ids",
+    "open_position_marks",
     "position_book",
     "position_orders",
     "record_decision",

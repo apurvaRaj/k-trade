@@ -13,6 +13,9 @@ M2 commands (market data; see docs/marketdata.md):
   algot data <compliance-ban|compliance-bands|compliance-surveillance|compliance-coverage>
               --env paper [...]   (docs/compliance.md)
   algot kite login --env paper --token-file FILE      daily Kite login (ADR-0020)
+
+M4 commands (paper trading; see docs/oms.md):
+  algot paper replay --env paper (--synthetic | --recording FILE --day DATE) [...]
 Live mode additionally needs --confirm-live.
 """
 
@@ -26,6 +29,7 @@ from pathlib import Path
 from algot.backtest import cli as backtest_cli
 from algot.broker import login_cli
 from algot.broker.marketdata import MarketDataError
+from algot.engine import paper_cli
 from algot.engine.app import ExitCode, run_engine
 from algot.marketdata import cli as data_cli
 from algot.observability import configure_logging
@@ -55,6 +59,7 @@ def _parser() -> argparse.ArgumentParser:
     data_cli.add_parser(sub, common)
     login_cli.add_parser(sub, common)
     backtest_cli.add_parser(sub, common)
+    paper_cli.add_parser(sub, common)
     return parser
 
 
@@ -95,6 +100,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return int(ExitCode.CONFIG_ERROR)
     if args.command == "data":
         return _broker_job(lambda: data_cli.run(args, settings))
+    if args.command == "paper":
+        return _broker_job(lambda: paper_cli.run(args, settings))
     return run_engine(settings)
 
 
