@@ -28,7 +28,7 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
 5. **No LLM in the runtime** signal, risk or order path (ADR-0009). LLMs are for research
    notes only.
 6. **Fail closed on missing compliance data**: an instrument-day without F&O ban, ASM/GSM
-   and price-band evidence is not eligible, and the gate stays PENDING (ADR-0019, PR #7).
+   and price-band evidence is not eligible, and the gate stays PENDING (ADR-0019).
 7. **Limit orders only**; protective SL with a limit price; MARKET and SL-M are not
    representable in the schema (ADR-0007).
 8. **Architecture changes go through new ADRs** in `docs/adr/`. An accepted ADR is
@@ -66,14 +66,88 @@ Where things live:
 | [docs/architecture/checklist.md](docs/architecture/checklist.md) | Milestone checklist |
 | [docs/marketdata.md](docs/marketdata.md) | M2: bar rules, provenance, run order, first real-data run |
 | [docs/backtest.md](docs/backtest.md) | M3: components, 15 interpretation choices, what needs real data |
-| `docs/compliance.md` (PR #7) | M3 compliance loaders, sources, 10 points for Raj |
+| [docs/compliance.md](docs/compliance.md) | M3 compliance loaders (ban, bands, ASM/GSM from NSE archive), sources, points for Raj |
+| [docs/deploy.md](docs/deploy.md) | The Mumbai VPS, daily schedule, pre-open routine, deploy steps, limits |
 | [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
+
+## Current status (13 Dec 2026, `main` 1c22ddd)
+
+Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind.
+
+| Status | Item |
+|---|---|
+| COMPLETED | M0 spec v1.0 (frozen), v1.1 (closing auction) and v1.2 (previous session's F&O list), both approved by Raj 13 Dec |
+| COMPLETED | M1 foundation, M2 market-data code, M3 backtest engine and compliance loaders, M4a to M4c (OMS, paper broker, scheduled paper engine, breakers, reconciliation, alerts, operator commands) |
+| COMPLETED | Real Kite backfill: 64,982,455 one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026; F&O membership, symbol changes, calendar loaded. Do not re-download |
+| COMPLETED | Paper = live parity (rule 11), pre-open automation, NSE archive ASM/GSM loader, VPS and schedule (docs/deploy.md) |
+| PARTIALLY COMPLETED | M2 real-data gate: five recorded live sessions plus `eod`, adjustment spot check and completeness report still to do |
+| PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT (docs/oms.md point 16). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
+| PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
+| PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
+| PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D3, D4, D8 |
+| BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
+| BLOCKED | `paper.record_ticks` stays false until Raj answers the Zerodha question in the decisions table (oms.md point 6). Nifty 500 point-in-time membership has no source |
+| KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal; the engine container has no `data/` mount |
+| KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
+
+Verification on `main` 1c22ddd, 13 Dec 2026: ruff format and check, mypy --strict (85 files),
+import-linter (4 kept, 0 broken) and the traceability check pass. With PostgreSQL 16 and
+`ALGOT_REQUIRE_DB=1`, `pytest --cov` gave 490 passed, 2 skipped (live-Kite contract tests),
+coverage 96.4% (gate 90%). The full run takes about 5 minutes.
+
+## Decisions by Raj and why (do not re-open without him)
+
+| Decision (13 Dec 2026 unless noted) | Rejected alternative | Why |
+|---|---|---|
+| Spec v1.1 option A: keep the 3 Aug to 4 Dec 2026 window and use the real 15:15 close; session-end exit at the last bar's close less costs | Exclude the window; fill at the auction price | Excluding shrinks the holdout; the auction price is not tradable |
+| Spec v1.2 and paper and live: F&O membership on day D is the previous session's NSE list | Same-day list | D's list exists only after D's close, so it would be look-ahead |
+| Skip the Kite morning cross-check of the F&O list ("not now") | Build it | Not worth it yet (oms.md P2) |
+| Paper equals live except order placement (rule 11) | Paper-only shortcuts | Paper results must mean something for live |
+| Flatten 15:10, alert 15:15, order window end 15:20 unchanged | Move them for the 15:15 window | Zerodha's square-off is 15:10 on 3 Aug, 15:12 from about 10 Aug, 15:25 from 7 Dec; the bot closes everything from 15:10 anyway |
+| Kite login stays manual | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020) |
+| Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
+| Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Open question for Raj:** does it also let `paper.record_ticks` be switched on, and does it drop the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days)? Until he says so, keep `record_ticks` false and keep those confirmations in M5 |
+| Dashboard and Telegram were discussed, not decided | | |
+
+## Immediate next steps
+
+1. Mon 14 Dec: the server starts 08:30; Raj logs in 08:35 to 08:45; universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event.
+2. After the close: deploy `main` (docs/deploy.md), read the day's reconciliation.
+3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
+4. Build the planned M4 rows (point 16 in docs/oms.md); close D3 and D4 if Raj agrees.
+5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
+6. M5: backups and WAL, database login users, Telegram, Tailscale; Zerodha's live-trading confirmations unless Raj drops them.
+
+## Database and integrations
+
+- **Kite Connect** (`src/algot/broker/kite.py`, `https://api.kite.trade`, `wss://ws.kite.trade`):
+  daily manual login (`algot kite login --token-file`; token valid until about 06:00 next day),
+  historical candles, instrument master, tick feed (read only). No order adapter. Request rates
+  come from `rate_limits` in `config/base.yaml` (8 orders/s, ceiling 9 in code; Kite allows 10/s,
+  200/min). Docs: <https://kite.trade/docs/connect/v3/>.
+- **NSE files** (public, no key; `www.nseindia.com` refuses the VPS, so only the archive host
+  `nsearchives.nseindia.com` is used): F&O ban `/archives/fo/sec_ban/fo_secban_<ddmmyyyy>.csv`,
+  price bands `/content/equities/sec_list_<ddmmyyyy>.csv`, surveillance
+  `/content/cm/REG1_IND<ddmmyy>.csv` (older dates `REG_IND`), F&O bhavcopy
+  `/content/fo/BhavCopy_NSE_FO_0_0_0_<yyyymmdd>_F_0000.csv.zip`, symbol changes
+  `/content/equities/symbolchange.csv`. URL builders: `marketdata/compliance/fetch.py`,
+  `marketdata/fo_membership.py`, `marketdata/symbol_changes.py`.
+- **Telegram**: sender in `alerts/sender.py` (needs `ALGOT_TELEGRAM_BOT_TOKEN` and
+  `alerts.telegram_chat_id`; neither is set, so alerts go to the engine log).
+- **PostgreSQL** (31 tables in `persistence/models.py`): market data (`instruments`,
+  `candles_1m` monthly partitions, `trading_calendar`, `fo_membership`, `corporate_actions`,
+  `hist_downloads`, `symbol_changes`, `market_halts`, `index_membership`), compliance (`compliance_files`, `fo_ban_entries`,
+  `surveillance_entries`, `price_bands`, `compliance_coverage`), trading (`runs`, `signals`,
+  `risk_decisions`, `orders`, `order_events`, `executions`, `positions`, `universe_snapshots`, `universe_members`), control
+  (`commands`, `events`, `alerts_outbox`, `reconciliations`, `daily_ledger`, `running_costs`,
+  `broker_sessions`, `config_versions`). Roles `algot_engine`, `algot_api`, `algot_backup` are
+  NOLOGIN groups; audit tables are append-only. Rules: docs/architecture/README.md.
 
 ## Stack
 
-Python 3.12, uv (locked `uv.lock`), asyncio, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic,
-PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: engine and
-API are two processes from one codebase. Deploy target: a single Mumbai VPS with Docker
+Python 3.12, uv (locked `uv.lock`), asyncio, Pydantic v2, SQLAlchemy 2, Alembic (FastAPI is the planned API
+framework, ADR-0001/0002: **not built, not in `pyproject.toml`**),
+PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: the engine is the only process today; the API (second process) comes in M5. Deploy target: a single Mumbai VPS with Docker
 Compose, systemd and Tailscale, no public ports. Operator interface: Telegram plus CLI.
 
 ## Layout
@@ -98,7 +172,10 @@ migrations/       Alembic, forward-only in production
 config/           base.yaml + backtest/paper/live.yaml (no secrets)
 tests/            unit/, integration/ (real PostgreSQL), contract/, fixtures/
 scripts/          check_traceability.py
-deploy/           Dockerfile, docker-compose.yml
+deploy/           Dockerfile, docker-compose.yml, preopen.sh (pre-open data routine),
+                  systemd/ (08:35 NSE timer, token-file watcher, install.sh), test-engine-kite.sh
+docs/             HANDOVER.md, deploy.md, oms.md, marketdata.md, backtest.md, compliance.md,
+                  adr/, architecture/, research/ (spec v1.0 frozen, v1.1, v1.2)
 ```
 
 Module boundaries are enforced by import-linter (`pyproject.toml`): domain is pure;
@@ -174,4 +251,4 @@ ALGOT_TEST_DATABASE_URL=postgresql://algot:algot@localhost:5432/algot_test \
   (`commit:path:rule:line`); Raj adds the entry to `.gitleaksignore` himself.
 - Docs-only changes still run CI; keep `docs/architecture/traceability.md` consistent.
 - Before merging a branch that touches `docs/adr/README.md` or `traceability.md`, check for
-  leftover conflict markers (one slipped into `main` with PR #6; PR #7 fixes it).
+  leftover conflict markers (one slipped into `main` with PR #6; fixed since).

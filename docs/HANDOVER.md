@@ -1,105 +1,105 @@
 # Handover
 
-Status of AlgoT as of **11 Dec 2026**, for a Claude session (or person) picking up the work.
-Read [CLAUDE.md](../CLAUDE.md) first for the hard rules, stack, commands and PR process.
-Facts here come from the repository docs; where they and this file differ, the docs win.
+Status of AlgoT as of **13 Dec 2026** (`main` 1c22ddd), for a Claude session (or person) picking
+up the work. Read [CLAUDE.md](../CLAUDE.md) first: hard rules, stack, commands, PR process, and
+the status table with decisions and next steps. This file adds the milestone detail, open
+questions and the ADR index. Where this file and the code differ, the code and ADRs win.
 
 ## In one paragraph
 
-The approved architecture (v2.1 plus the v2.1.1 addendum, 7 Dec 2026) and the frozen M0
-research spec define a long/short MIS intraday system on NSE F&O cash stocks via Zerodha
-Kite. M1 (foundation), M2 (market data) and M3 (research backtester) are built and merged;
-the M3 compliance loaders are in PR #7. **No real data has been loaded yet** (no Kite keys),
-**no strategy has been tested on real data**, and **there is no code path that can place an
-order**. The next real step is the research gate on real data; the next build step is M4
-(paper trading engine).
+The approved architecture (v2.1 plus the v2.1.1 addendum) and the research spec (v1.0 frozen,
+v1.1 and v1.2 approved 13 Dec 2026) define a long/short MIS intraday system on NSE F&O cash
+stocks via Zerodha Kite. M1 to M4c are built and merged. About 65 million one-minute Kite bars
+(280 symbols, 3 Jun 2024 to 11 Dec 2026) are loaded on a Mumbai VPS that runs the scheduled
+**paper** engine; its first live day is Mon 14 Dec 2026. **No strategy has been tested on real
+data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded only for about
+8 to 14 Dec 2026 and the gate fails closed. **No code can place a real order.** Server details:
+[deploy.md](deploy.md).
 
 ## Milestones
 
 | Milestone | Status | Where |
 |---|---|---|
-| M0 Research spec v1.0 | Frozen, signed off by Raj 7 Dec 2026 (PRs #1, #3) | [research/m0-research-spec.md](research/m0-research-spec.md) |
-| M0 Research spec v1.1 | Approved by Raj 13 Dec 2026 (closing-auction session, option A); superseded by v1.2 | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
-| M0 Research spec v1.2 | Frozen, approved by Raj 13 Dec 2026 (previous session's F&O list); code follows it | [research/m0-research-spec-v1.2.md](research/m0-research-spec-v1.2.md) |
-| M1 Foundation | Merged 7 Dec (PR #2); CI green | [architecture/README.md](architecture/README.md) |
-| M2 Market data | Merged 7 Dec (PR #4) + review answers 10 Dec (PR #5). Real-data gate waits for Kite keys | [marketdata.md](marketdata.md) |
-| M3 Research backtests | Engine merged 11 Dec (PR #6), tested on synthetic data only | [backtest.md](backtest.md) |
-| M3 Compliance loaders | **PR #7 open for Raj's review** (F&O ban, ASM/GSM, price bands; fail closed; ADR-0019, migration 0004) | `docs/compliance.md` on PR #7 |
-| M3 research gate (real data) | Blocked, see "Blockers" | |
-| M4 Trading engine (paper) | M4a (PR #22) and M4b (paper session, replay) in review; M4c next | [oms.md](oms.md) |
+| M0 Research spec v1.0 | Frozen, signed off 7 Dec 2026 | [research/m0-research-spec.md](research/m0-research-spec.md) |
+| M0 v1.1 | Approved 13 Dec (closing-auction window kept, real 15:15 close); superseded by v1.2 | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
+| M0 v1.2 | Frozen, approved 13 Dec (previous session's F&O list); `SPEC_VERSION` follows it | [research/m0-research-spec-v1.2.md](research/m0-research-spec-v1.2.md) |
+| M1 Foundation | Done (PR #2) | [architecture/README.md](architecture/README.md) |
+| M2 Market data | Code merged; backfill done on the VPS. Gate still to do: five recorded live sessions plus `eod` (settles the pre-open volume convention), adjustment spot check, completeness report | [marketdata.md](marketdata.md) |
+| M3 Research backtests | Engine and compliance loaders merged; ASM/GSM loads from NSE's archive (PR #31). No real-data run yet | [backtest.md](backtest.md), [compliance.md](compliance.md) |
+| M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
 | M5 Production readiness | Not started | |
-| M6 Paper trading + broker execution acceptance | Not started | |
+| M6 Paper trading and broker execution acceptance | Not started; paper gate is 8 weeks and 60 trades per strategy | |
 | M7 Small live | Not started; needs Raj's explicit yes | |
 | M8 Ops console | Only if Raj approves | |
 
-PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>. PR #7 branch:
-`claude/project-thread-cnvoj7`. It also fixes a leftover merge-conflict marker in
-`docs/adr/README.md` on `main`.
+PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
+
+## Unfinished work
+
+| Task | What remains | Files | Depends on | Next step |
+|---|---|---|---|---|
+| M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | `paper.record_ticks` answer (recording) | Decide recording with Raj; run the first-real-data steps |
+| Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
+| Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
+| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
+| D3 and D4 | Paper fills refuse beyond price bands; paper 1x margin check | `broker/` paper broker | Raj's yes (P6) | Small follow-up PR |
+| D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
+| Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
+| Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
+| Engine `data/` mount | Compose mounts only `kite/` for the engine | `deploy/docker-compose.yml` | `record_ticks` decision | Add the mount before enabling recording |
+| Backups and WAL | No regular backup; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
+| Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
+| M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
+| M6, M7, M8 | Paper gate, Kite order adapter, small live, ops console | | M5; Raj's explicit yes for live | Not started |
 
 ## Decisions still open (need Raj)
 
-1. **ASM/GSM history source** (`docs/compliance.md` point 2, PR #7). NSE publishes only
-   current lists and circulars, so until a history is loaded no past session is covered and
-   the gate stays PENDING. Options: (a) rebuild from NSE circulars into the interval CSV,
-   (b) buy from a data vendor, (c) start daily snapshots now and gate only on periods they
-   cover. F&O stocks are not exempt from ASM, so the filter cannot be dropped.
-2. **The other 9 points in `docs/compliance.md`** (PR #7): fail-closed replacing
-   "estimated" in spec 3.1; which surveillance frameworks/stages exclude; band-list timing
-   (list dated D applies to D+1); "No Band" stocks; fixed-band lock test; EQ series only;
-   A0 covering the whole pre-holdout span; snapshot timing; ban header date wins.
-3. **The 15 interpretation choices in [backtest.md](backtest.md)** ("Choices where the spec
-   leaves room"). PR #6 merged without explicit answers; treat them as current behaviour
-   until Raj confirms or corrects. A correction that changes a rule may need spec v1.1.
-4. **Research period**: `research.data_start` and `research.d_end` in
-   `config/backtest.yaml` (null until real data). The holdout is the six months to `d_end`.
-5. **Vendor data** if the survivorship table from the completeness report shows too many
-   F&O members with no Kite history (M2 first-run step 5).
-6. **NSE closing auction and spec v1.1** ([marketdata.md](marketdata.md), "Closing auction
-   session"): F&O stocks traded continuously only to 15:15 from 3 Aug to 4 Dec 2026, against
-   the frozen "09:15 to 15:30" session. That window lies inside a six-month holdout ending in
-   late 2026. **Raj chose option A on 13 Dec 2026** (keep the window, real 15:15 close);
-   **v1.1 approved 13 Dec 2026** ("approve v1.1"; `research/m0-research-spec-v1.1.md`,
-   v1.0 kept as the record) and implemented in the backtest (`SPEC_VERSION` "1.1").
-   Still open: engine times in the window (`flatten_escalate` 15:15, order window end 15:20)
-   and Zerodha's MIS square-off time from 3 Aug to 4 Dec 2026 (spec v1.1 section 13).
+1. **Compliance history for research.** ASM/GSM can now be filled from NSE's archive
+   (`REG_IND<ddmmyy>.csv`, 200 for 3 Jun 2024, 2 Jan 2025 and 10 Feb 2026; `REG1_IND` is 404 for
+   2024). Ban lists and price bands also need loading back to the research start. Check a few dates
+   before trusting the whole span. NSE refuses after about 490 fast downloads: go month by month.
+2. **The other points in [compliance.md](compliance.md)** (which frameworks and stages exclude,
+   band-list timing, "No Band" stocks, EQ series only, and so on). PR #31 settled one: any value
+   other than 100 or blank counts as listed.
+3. **The 15 interpretation choices in [backtest.md](backtest.md).** Treat as current behaviour
+   until Raj confirms or corrects; a rule change may need spec v1.3.
+4. **Research period**: `research.data_start`, `research.d_end` and `research.vps_monthly_inr` in
+   `config/backtest.yaml` are null. The holdout is the six months to `d_end`.
+5. **Parity follow-ups** (oms.md P1 to P6): separate venture latch per mode, live refusing days
+   until M6, moving `paper.kite_session_file` to a `kite:` section, closing D3 and D4.
+6. **Closed 13 Dec:** engine times in the 3 Aug to 4 Dec window stay (flatten 15:10, alert 15:15,
+   order window end 15:20). A docs-only note fixing Zerodha's square-off times (15:10 on 3 Aug,
+   15:12 from about 10 Aug, 15:25 from 7 Dec) is in spec v1.2.
 
-## Blockers (all on Raj)
+## Blockers
 
 | Blocker | Why it matters | How |
 |---|---|---|
-| Kite Connect keys | M2 real-data gate, backfill (>= 28 months pre-holdout, ~2.5 years), M3 gate | `ALGOT_KITE_API_KEY`, `ALGOT_KITE_ACCESS_TOKEN` via the environment's secrets mechanism or Raj's machine/VPS. **Never in chat or git.** Access token comes from the daily manual login (ADR-0012). |
+| Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Unclear whether that lets `paper.record_ticks` be switched on and drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days) | Raj says which (oms.md point 6) |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
 | VPS monthly bill | Gate A10 (`research.vps_monthly_inr`) | Raj records the actual cost |
-| NSE downloads | Ban/band/F&O bhavcopy/symbol-change archives refuse cloud addresses | Run `algot data ...` on Raj's machine or the VPS. On 11 Dec `www.nseindia.com` redirected to `www.nseindia.in` from Raj's machine; URLs/layouts unverified until the first real download |
+| M5 and M6 | Live orders | Raj's explicit yes after both pass |
+
+NSE downloads: `www.nseindia.com` refuses cloud addresses (HTTP 403, do not work around it);
+`nsearchives.nseindia.com` works from the VPS. Kite keys and the daily token are in place on
+the server; they never go in chat or git.
 
 ## Next steps, in order
 
-1. Raj reviews and merges PR #7; answer the ASM/GSM source question.
-2. With keys: M2 first real-data run ([marketdata.md](marketdata.md) "First real-data run"):
-   short window, 5 recorded sessions + `eod` (settles the pre-open volume convention),
-   adjustment spot check, full backfill, completeness report.
-3. Load compliance evidence and run `algot data compliance-coverage`.
-4. Fix the research period, run `algot backtest research` for ORB, then the one-shot
-   holdout only if the walk-forward gate passes. ORB first; if it fails, VWAP pullback
-   inside the 12-week research budget, or the venture stops (spec section 10). Full grid
-   runtime ~2 h ORB, ~6 h VWAP: run on the VPS or a local machine, not CI.
-5. **M4 trading engine (paper)**: M4a and M4b merged; M4c (scheduled paper engine on the
-   live feed, kill switch via `algot ops`, breakers, alerts, reconciliation, rate limiter,
-   ADR-0023) in review; some M4 traceability rows remain (docs/oms.md point 16). Scope: OMS with the order
-   state machine (four fields, UNKNOWN as live, ADR-0006/0013), one protective stop per
-   position and exits by modifying it (ADR-0014), partial fills, pre-trade risk with
-   exposure including working and UNKNOWN orders, breakers, kill switch (Telegram, CLI, API),
-   alerts outbox, reconciliation (start-up, every minute, end of day), venture-stop latch,
-   flatten from 15:10, rate limiting, write path for the Kite login callback (ADR-0012).
-   Traceability rows gated M4 must move from `planned` to `tested`.
-6. **M5 production readiness**: VPS, login users for the DB roles, WAL archiving and restore
-   test, signed compliance checklist, Zerodha's written confirmations (static IP and algo
-   eligibility under NSE Circular 58/2026; MIS on ban days).
-7. **M6**: paper trading and broker execution acceptance (`broker_test` mode, T-prefixed
-   tags) per spec section 11: 8 weeks and 60 trades per strategy, whichever is longer; path
-   coverage; replay equals live signals; zero unresolved mismatches; one mid-session restart;
-   every breaker exercised; cost-model calibration.
-8. **M7 small live** only after M5 + M6 and Raj's explicit yes.
+See "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
+
+1. Run the paper engine daily; review each day's reconciliation and events.
+2. Load compliance history; run `algot data compliance-coverage`; finish the M2 gate.
+3. Fix the research period; run `algot backtest research` for ORB, then the one-shot holdout only
+   if the walk-forward gate passes. If ORB fails, VWAP pullback inside the 12-week research budget,
+   or the venture stops (spec section 10). Full grid runtime about 2 h ORB, 6 h VWAP: run on the
+   VPS or a local machine, not CI.
+4. Build the remaining M4 rows (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT and the planned FR/NFR rows).
+5. M5: VPS hardening (Tailscale, no public ports), backups and WAL with a tested restore, database
+   login users for the roles, Telegram, API.
+6. M6: paper gate and broker execution acceptance (`broker_test` mode, T-prefixed tags) per spec
+   section 11; the Kite order adapter is built only here.
+7. M7 small live only after M5 and M6 and Raj's explicit yes.
 
 ## Frozen parameters worth knowing
 
@@ -136,8 +136,9 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0020 | Command-line daily Kite login for market-data jobs until the M4 callback |
 | 0021 | Paper trading through a PaperBroker; no Kite order adapter in M4 (M4) |
 | 0022 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
+| 0023 | Scheduled daily paper session, operator commands via `commands`, breakers, reconciliation, restart from the database (M4c) |
 
-Next new ADR: 0023.
+Next new ADR: 0024.
 
 ## Other references
 
