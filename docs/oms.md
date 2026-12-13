@@ -209,9 +209,9 @@ M4c (this PR):
     bhavcopy exists only after D's close. In the morning the newest period ends at P (the
     previous session), so `DbDataset.evidence` gives `fo_member = False` for D and the
     acceptance universe drops every stock: the engine would refuse every day as "empty
-    universe". `deploy/preopen.sh` cannot fix this with data. A code or spec decision is
-    needed, for example "membership on D = membership on P, unless NSE's exclusion circular
-    says otherwise" (spec v1.1 territory). Found while wiring deploy; not changed here.
+    universe". **Approved by Raj on 13 Dec 2026:** membership on D is the previous session's
+    NSE list, the same rule for paper and live. Not implemented in this PR (it changes the
+    universe code and needs its spec/ADR note); until it lands, the engine still refuses days.
 18. **Pre-open data runs from systemd** (`deploy/systemd/`): the NSE part at 08:35 IST, the
     Kite part when the token file changes. Two things to know: (a) a failed step shows only
     in the journal and as a failed unit, not as a Telegram alert; (b) if the login comes
