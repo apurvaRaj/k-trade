@@ -293,6 +293,14 @@ class TradingSession:
         await self._on_bars(self.bars.handle(event))
         await self._timed()
 
+    @staticmethod
+    def _band_estimate(member: Member) -> tuple[Decimal, Decimal]:
+        """The universe's band, rounded inward to the tick. For a DYNAMIC (No Band) stock it is
+        an estimate, not an exchange limit: it prices the last step but never rejects."""
+        ctx = member.ctx
+        low, high = inward_band(ctx.band_low, ctx.band_high, ctx.tick_paise)
+        return Decimal(str(round(low, 2))), Decimal(str(round(high, 2)))
+
     def _note_quote(self, t: FeedTick, at: datetime) -> None:
         """Keep the last price and best bid/ask with their times (A-EXIT-PRICING)."""
         q = self.quotes.get(t.instrument_token, ExitQuote())

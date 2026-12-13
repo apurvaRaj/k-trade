@@ -238,7 +238,9 @@ v1.1).
 9. **Exit ladder timing.** Steps are 5 s apart and end at the circuit band. Each step is an
    offset from the best bid (sell) or ask (buy) while the depth is at most 2 s old, else from
    the last price while it is at most 5 s old (`oms/exit_pricing.py`, A-EXIT-PRICING). Every
-   ladder price is held inside the band. With neither fresh the exit waits for a fresh quote;
+   ladder price is held inside a FIXED band (`engine.bands.band_limit`, rounded inward to the
+   tick); a DYNAMIC (No Band) stock has no hard limit, so its estimated band only prices the
+   last step and never clamps or rejects. With neither fresh the exit waits for a fresh quote;
    after `escalate_seconds` (30) it goes to the band price. Each price is audited as an
    `EXIT_PRICE` event; a failed audit write is logged and never blocks the exit. **Changed
    in D9:** earlier, a stale price waited indefinitely. Please confirm the 30 s escalation.
