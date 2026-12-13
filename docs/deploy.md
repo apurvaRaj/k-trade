@@ -6,7 +6,7 @@ deliberately not here. Ask Raj or read the AWS console.
 
 ## What runs where
 
-- One Ubuntu 24.04 VPS (AWS EC2, Mumbai `ap-south-1`, 2 vCPU, 8 GB RAM, 30 GB disk, an
+- One Ubuntu 24.04 VPS (AWS EC2, Mumbai `ap-south-1`, 2 vCPU, 8 GB RAM, 60 GB disk (grown from 30 GB, 13 Dec 2026), an
   Elastic IP so the address survives stops). ADR-0010 describes the target (Tailscale, no public
   ports); that is not set up yet (M5).
 - **Schedule:** EventBridge Scheduler starts the instance at 08:30 IST and stops it at 17:00 IST,
@@ -67,15 +67,21 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   after a good dump, so a failing backup never deletes old ones. `pg_dump` runs under `nice 19 ionice -c3` inside the container, and it refuses to start with under 3 GB free (`ALGOT_BACKUP_MIN_FREE_GB`), deleting nothing. It
   does not block writers and is independent of the engine, so a failure cannot stop trading; it
   only fails its own unit: `journalctl -u algot-backup-db`. Same for paper and live.
-- Measured 13 Dec 2026: database 14 GB, one dump 878 MB, disk 29 GB with 8 GB free. A **restore test needs about 14 GB** and cannot run on this disk; do it on another machine or a bigger volume.
-- Dumps are on the same disk (30 GB) as the database. Copy them off the instance (S3 or similar)
+- Measured 13 Dec 2026: database 14 GB, one full dump 878 MB, disk 60 GB with about 36 GB free. A **restore test needs about 14 GB** and now fits on this disk; run it once into a scratch database and drop that database afterwards. It has still not been done.
+- Dumps are on the same disk (60 GB) as the database. Copy them off the instance (S3 or similar)
   before relying on them; that is not set up yet and needs Raj's choice of bucket.
 - **Restore** (to a scratch database first): `sudo docker compose -f deploy/docker-compose.yml
   exec -T postgres sh -c 'createdb -U algot restore_test && pg_restore -U algot -d restore_test'
   < /srv/algot/backups/algot-<time>.dump`.
 - **Container logs:** `postgres` and `engine` use Docker's json-file driver with `max-size 50m`
   and `max-file 3` (about 150 MB each at most). Recreating the containers (`up -d`) applies it and **drops the old container's log**: before the first `up -d` after this change run `sudo docker logs algot-engine-1 > /srv/algot/engine-before-rotation.log 2>&1` (same for `algot-postgres-1`).
-  The engine's own audit trail is the database, which the dump covers.
+  The engine's own audit trail is the database, which the dump covers. Engine logs are also written to `/srv/algot/logs`.
+
+## Server state (13 Dec 2026)
+
+- `main` at 34433d7 is deployed, with tick recording on, `algot-backup-db.timer` active and engine
+  logs in `/srv/algot/logs`.
+- **Do not merge or deploy PRs 38 and 40 before Monday 14 Dec's close.** Deploy only after a market close.
 
 ## Limits to know
 
@@ -91,7 +97,7 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
 
 ## Disk use of tick recording
 
-The server has about 8 GB free (shared with PostgreSQL, Docker images and logs). Rough
+The server has about 36 GB free as of 13 Dec 2026 (shared with PostgreSQL, Docker images and logs). Rough
 estimate for about 180 instruments at about one full-mode tick per second per instrument
 over 09:15 to 15:30: about 4 million frames of about 184 bytes, so **roughly 0.7 to 1.2 GB per
 day as NDJSON** (base64 inflates it by a third) and **about 0.2 to 0.4 GB gzipped**. This is a
