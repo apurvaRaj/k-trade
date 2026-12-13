@@ -17,6 +17,8 @@ from algot.domain.ticks import inward_band
 from algot.domain.types import Side
 from algot.engine.bands import band_limit, exchange_band_limits
 from algot.engine.session import TradingSession
+from algot.oms.exit_pricing import ExitQuote
+from algot.settings import ExitPricingConfig
 from algot.strategy.base import InstrumentDay
 
 TOKEN = 7
@@ -43,19 +45,41 @@ class _Pos:
     member: Member
     proposal: Any
     exit_step: int
+    exit_reason: str | None = "flatten"
+    exit_started_at: datetime | None = None
+    position_id: str = "p"
+
+
+NOW = datetime(2026, 12, 14, 4, 0, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _no_audit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("algot.engine.session.audit", lambda *a, **k: None)
 
 
 def _exit_price(member: Member, side: Side, step: int, ltp: str = "100") -> Decimal:
     cfg = SimpleNamespace(
-        exit_pricing=SimpleNamespace(
-            ladder_offsets_pct=[Decimal("0.1"), Decimal("0.3"), Decimal("0.6")]
+        exit_pricing=ExitPricingConfig(
+            ladder_offsets_pct=(Decimal("0.1"), Decimal("0.3"), Decimal("0.6")),
+            step_seconds=5,
+            escalate_seconds=30,
+            depth_max_age_seconds=2,
+            ltp_max_age_seconds=5,
         ),
     )
-    fake = SimpleNamespace(cfg=cfg, last_price={TOKEN: Decimal(ltp)})
+    fake = SimpleNamespace(
+        cfg=cfg,
+        db=None,
+        run_mode="paper",
+        now=lambda: NOW,
+        quotes={TOKEN: ExitQuote(ltp=Decimal(ltp), ltp_at=NOW)},
+        _band_estimate=TradingSession._band_estimate,
+    )
     pos = _Pos(member, SimpleNamespace(side=side, token=TOKEN), step)
-    price = TradingSession._exit_price(fake, pos)  # type: ignore[arg-type]
-    assert price is not None
-    return price
+    priced = TradingSession._exit_price(fake, pos)  # type: ignore[arg-type]
+    assert priced is not None
+    return priced.price
 
 
 async def _broker_accepts(member: Member, side: Side, price: Decimal) -> None:

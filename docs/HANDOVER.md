@@ -41,7 +41,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | Recording is on from PR 35 (decided 13 Dec) | Run the first-real-data steps |
 | Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
 | Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
-| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
+| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
 | D3 and D4 | Paper fills refuse beyond price bands; paper 1x margin check | `broker/` paper broker | Raj's yes (P6) | Small follow-up PR |
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
@@ -94,7 +94,7 @@ See "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
    if the walk-forward gate passes. If ORB fails, VWAP pullback inside the 12-week research budget,
    or the venture stops (spec section 10). Full grid runtime about 2 h ORB, 6 h VWAP: run on the
    VPS or a local machine, not CI.
-4. Build the remaining M4 rows (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT and the planned FR/NFR rows).
+4. Build the remaining M4 rows (the planned FR/NFR rows; A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are done, D9).
 5. M5: VPS hardening (Tailscale, no public ports), backups and WAL with a tested restore, database
    login users for the roles, Telegram, API.
 6. M6: paper gate and broker execution acceptance (`broker_test` mode, T-prefixed tags) per spec

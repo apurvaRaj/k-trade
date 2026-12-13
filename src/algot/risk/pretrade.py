@@ -90,6 +90,7 @@ class EngineFlags:
     data_stale: bool = False
     foreign_positions: bool = False  # non-AlgoT positions in the account (A-ACCOUNT)
     unreconciled: bool = False
+    incident_open: bool = False  # REVERSED, STOP_UNKNOWN or DUAL_EXIT_RISK not yet closed
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +129,7 @@ def pretrade_check(
     failures: list[tuple[bool, str]] = [
         (flags.venture_latched, "venture_stop"),
         (exposure.unknown_orders > 0, "unknown_order"),
+        (flags.incident_open, "incident_open"),
         (flags.unreconciled, "unreconciled"),
         (flags.foreign_positions, "foreign_positions"),
         (flags.data_stale, "data_stale"),

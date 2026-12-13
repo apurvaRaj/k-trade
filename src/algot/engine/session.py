@@ -42,13 +42,16 @@ from sqlalchemy import Engine, and_, func, insert, select
 
 from algot.alerts.outbox import Severity, event_with_alert
 from algot.backtest.universe import DayUniverse, Member
-from algot.broker.marketdata import FeedEvent, FeedTicks
+from algot.broker.marketdata import FeedEvent, FeedTick, FeedTicks
 from algot.broker.paper import PaperBroker
+from algot.domain.ticks import inward_band
 from algot.domain.types import Bar, EntryProposal, Side
 from algot.engine.bands import band_limit
 from algot.marketdata.bars import Bar as LiveBar
 from algot.marketdata.live import LiveBarService
 from algot.oms import store
+from algot.oms.audit import audit
+from algot.oms.exit_pricing import ExitPrice, ExitQuote, exit_price
 from algot.oms.manager import OrderManager
 from algot.persistence.events import record_event
 from algot.persistence.models import AlertOutbox, Event, table_of
@@ -156,6 +159,8 @@ class _Open:
     exit_reason: str | None = None
     exit_step: int = 0
     last_step_at: datetime | None = None
+    exit_started_at: datetime | None = None
+    step_sent: bool = False  # the current ladder step's price has gone to the OMS
 
 
 @dataclass(slots=True)
@@ -203,8 +208,11 @@ class TradingSession:
             notional_cap=float(self.limits.position_notional_cap),
         )
         self.open: dict[uuid.UUID, _Open] = {}
+        self._watch_at: datetime | None = None
+        self.oms.emergency_limit = self._emergency_limit
         self.taken: set[tuple[str, int]] = set()
         self.last_price: dict[int, Decimal] = {}
+        self.quotes: dict[int, ExitQuote] = {}
         self.last_tick_at: datetime | None = None
         self.stats = SessionStats()
         self._done_minutes: set[datetime] = set()
@@ -279,12 +287,41 @@ class TradingSession:
         if isinstance(event, FeedTicks):
             for t in event.ticks:
                 self.last_price[t.instrument_token] = t.last_price
+                self._note_quote(t, event.received_at)
             self.last_tick_at = event.received_at
             if self.paper.on_ticks(event):
                 await self.oms.sync()
                 self._drop_closed()
         await self._on_bars(self.bars.handle(event))
         await self._timed()
+
+    @staticmethod
+    def _band_estimate(member: Member) -> tuple[Decimal, Decimal]:
+        """The universe's band, rounded inward to the tick. For a DYNAMIC (No Band) stock it is
+        an estimate, not an exchange limit: it prices the last step but never rejects."""
+        ctx = member.ctx
+        low, high = inward_band(ctx.band_low, ctx.band_high, ctx.tick_paise)
+        return Decimal(str(round(low, 2))), Decimal(str(round(high, 2)))
+
+    def _emergency_limit(self, token: int, buy: bool) -> Decimal | None:
+        """Marketable limit for an excess flatten: the band edge, rounded inward (A-DUAL-EXIT)."""
+        member = self.universe.members.get(token)
+        if member is None:
+            return None
+        low, high = band_limit(member) or self._band_estimate(member)
+        return high if buy else low
+
+    def _note_quote(self, t: FeedTick, at: datetime) -> None:
+        """Keep the last price and best bid/ask with their times (A-EXIT-PRICING)."""
+        q = self.quotes.get(t.instrument_token, ExitQuote())
+        has_depth = t.best_bid is not None and t.best_ask is not None
+        self.quotes[t.instrument_token] = ExitQuote(
+            ltp=t.last_price,
+            ltp_at=at,
+            bid=t.best_bid if has_depth else q.bid,
+            ask=t.best_ask if has_depth else q.ask,
+            depth_at=at if has_depth else q.depth_at,
+        )
 
     async def on_clock(self) -> None:
         await self._on_bars(self.bars.on_clock())
@@ -428,35 +465,56 @@ class TradingSession:
 
     # ================================================================ exits
 
-    def _exit_price(self, pos: _Open) -> Decimal | None:
+    def _exit_price(self, pos: _Open) -> ExitPrice | None:
+        """The ladder price for this position's current step, or None to wait for a fresh quote.
+
+        Every decision is audited (``EXIT_PRICE``); a failed audit write never stops the exit.
+        """
         p = pos.proposal
-        tick = Decimal(pos.member.ctx.tick_paise) / 100
-        long = p.side is Side.LONG
-        offsets = self.cfg.exit_pricing.ladder_offsets_pct
-        if pos.exit_step < len(offsets):
-            ltp = self.last_price.get(p.token)
-            if ltp is None:
-                return None
-            off = offsets[pos.exit_step] / 100
-            raw = ltp * (1 - off) if long else ltp * (1 + off)
-        else:  # past the ladder: the circuit band, never beyond it
-            raw = Decimal(str(pos.member.ctx.band_low if long else pos.member.ctx.band_high))
-        price = _round(raw, tick, up=not long)
-        limits = band_limit(pos.member)  # FIXED bands only, rounded inward to the tick
-        if limits is not None:
-            price = min(max(price, limits[0]), limits[1])
-        return price if price > 0 else tick
+        ctx = pos.member.ctx
+        now = self.now()
+        priced = exit_price(
+            long=p.side is Side.LONG,
+            step=pos.exit_step,
+            quote=self.quotes.get(p.token, ExitQuote()),
+            now=now,
+            exit_started_at=pos.exit_started_at or now,
+            band=band_limit(pos.member),  # FIXED bands only: a hard limit
+            estimate=self._band_estimate(pos.member),
+            tick=Decimal(ctx.tick_paise) / 100,
+            cfg=self.cfg.exit_pricing,
+        )
+        if priced is not None:
+            audit(
+                self.db,
+                "EXIT_PRICE",
+                {
+                    "position_id": str(pos.position_id),
+                    "mode": self.run_mode,
+                    "reason": pos.exit_reason,
+                    "step": priced.step,
+                    "price": str(priced.price),
+                    "basis": priced.basis,
+                    "reference": None if priced.reference is None else str(priced.reference),
+                    "clamped_to_band": priced.clamped,
+                },
+                self.now,
+            )
+        return priced
 
     async def _start_exit(self, pos: _Open, reason: str) -> None:
         pos.exit_reason = reason
         pos.exit_step = 0
         pos.last_step_at = self.now()
+        pos.exit_started_at = pos.last_step_at
         self.stats.exits[reason] += 1
+        pos.step_sent = False
         price = self._exit_price(pos)
-        if price is None:
+        if price is None:  # stale quotes: the clock retries until escalate_seconds, then the band
             await self.oms.cancel_entry(pos.position_id)
             return
-        await self.oms.exit_position(pos.position_id, price, reason)
+        pos.step_sent = True
+        await self.oms.exit_position(pos.position_id, price.price, reason)
         self._drop_closed()
 
     async def _timed(self) -> None:
@@ -466,17 +524,22 @@ class TradingSession:
         for pos in list(self.open.values()):
             if pos.exit_reason is None or pos.last_step_at is None:
                 continue
-            if now - pos.last_step_at >= step and pos.exit_step < ladder:
+            if pos.step_sent and now - pos.last_step_at >= step and pos.exit_step < ladder:
                 pos.exit_step += 1
                 pos.last_step_at = now
+                pos.step_sent = False
+            if not pos.step_sent:
                 price = self._exit_price(pos)
                 if price is not None:
-                    await self.oms.exit_position(pos.position_id, price, pos.exit_reason)
+                    pos.step_sent = True
+                    pos.last_step_at = now
+                    await self.oms.exit_position(pos.position_id, price.price, pos.exit_reason)
         if now >= self.plan.flatten_at and not self._flattened:
             self._flattened = True
             for pos in list(self.open.values()):
                 if pos.exit_reason is None:
                     await self._start_exit(pos, "flatten")
+        await self._watch_exits(now)
         await self.check_breakers()
         if now >= self.plan.escalate_at and not self._escalated:
             self._escalated = True
@@ -484,6 +547,20 @@ class TradingSession:
             self._drop_closed()
             if self.open:
                 self._escalate()
+        self._drop_closed()
+
+    async def _watch_exits(self, now: datetime) -> None:
+        """While an exit or an incident is open, sync with the broker every second so a
+        double exit (REVERSED) is seen within 5 s and its excess order goes out in that pass."""
+        watching = self.oms.incidents.has_open() or any(
+            p.exit_reason is not None for p in self.open.values()
+        )
+        if not watching:
+            return
+        if self._watch_at is not None and now - self._watch_at < timedelta(seconds=1):
+            return
+        self._watch_at = now
+        await self.oms.sync()
         self._drop_closed()
 
     def _escalate(self) -> None:
@@ -790,6 +867,7 @@ class TradingSession:
             breakers=frozenset(self.blocks()),
             foreign_positions=self.foreign,
             unreconciled=not self.reconciled,
+            incident_open=self.oms.incidents.has_open(),
         )
 
     def blocks(self) -> set[str]:

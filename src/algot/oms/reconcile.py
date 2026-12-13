@@ -198,6 +198,7 @@ async def reconcile(
                 body=f"Reconciliation mismatch ({trigger}): {', '.join(sorted(details))}; "
                 "entries blocked",
             )
+    oms.incidents.reconciliation(clean=outcome == "CLEAN", resolved=oms.incident_resolved)
     return ReconResult(trigger, outcome, details)
 
 
