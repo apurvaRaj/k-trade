@@ -29,6 +29,7 @@ from typing import Any, Literal, TypeVar
 
 from sqlalchemy import Engine, select
 
+from algot.alerts.outbox import event_with_alert
 from algot.broker.orders import (
     BrokerOrder,
     BrokerRejected,
@@ -90,6 +91,7 @@ class OrderManager:
         tag_prefix: Literal["S", "T"] = "S",
         cost_model: CostModel | None = None,
         tag_salt: str = "",
+        band_limits: Mapping[int, tuple[Decimal, Decimal]] | None = None,
     ) -> None:
         self.db = db
         self.broker = broker
@@ -102,7 +104,36 @@ class OrderManager:
         self.tag_prefix = tag_prefix
         self.tag_salt = tag_salt
         self.costs = cost_model or CostModel()
+        # FIXED price bands as order limits (tick-rounded inward); see engine/bands.py.
+        self.band_limits = dict(band_limits or {})
         self._lock = asyncio.Lock()
+
+    def _clamp_price(self, token: int, price: Decimal) -> Decimal:
+        """Keep an exit-side price inside the instrument's FIXED band, else the exchange would
+        reject it and leave the position unprotected."""
+        band = self.band_limits.get(token)
+        if band is None:
+            return price
+        return min(max(price, band[0]), band[1])
+
+    def _note_clamp(self, token: int, what: str, asked: Decimal, used: Decimal) -> None:
+        """Record and alert a price moved into the band. Never blocks the order."""
+        inst = self.instruments[token]
+        try:
+            with self.db.begin() as conn:
+                event_with_alert(
+                    conn,
+                    "ORDER_PRICE_CLAMPED",
+                    {"token": token, "what": what, "asked": str(asked), "used": str(used)},
+                    self._now(),
+                    severity="WARNING",
+                    body=(
+                        f"{inst.tradingsymbol}: {what} {asked} is outside the price band; "
+                        f"using {used}"
+                    ),
+                )
+        except Exception:
+            log.exception("could not record a price clamp")
 
     # ================================================================ broker calls
 
@@ -334,6 +365,11 @@ class OrderManager:
                 return
             if stop.state.pending_action != "NONE":
                 return
+            trigger_c = self._clamp_price(pos.instrument_token, trigger)
+            limit_c = self._clamp_price(pos.instrument_token, limit)
+            if (trigger_c, limit_c) != (trigger, limit):
+                self._note_clamp(pos.instrument_token, "stop", limit, limit_c)
+            trigger, limit = trigger_c, limit_c
             if stop.state.modify_count >= self.oms.modify_soft_cap:
                 await self._replace_stop(position_id, stop, trigger, limit)
                 return
@@ -385,6 +421,10 @@ class OrderManager:
                 await self._maintain(position_id)
                 return
             qty = abs(pos.net_qty)
+            new_limit = self._clamp_price(pos.instrument_token, limit)
+            if new_limit != limit:
+                self._note_clamp(pos.instrument_token, "exit limit", limit, new_limit)
+            limit = new_limit
             if exit_row is None:
                 await self._place_exit_order(
                     position_id, pos, leg="FLATTEN", order_type="LIMIT", limit=limit, trigger=None
@@ -428,6 +468,14 @@ class OrderManager:
         trigger: Decimal | None,
     ) -> None:
         inst = self.instruments[pos.instrument_token]
+        token = pos.instrument_token
+        new_limit = self._clamp_price(token, limit)
+        if new_limit != limit:
+            self._note_clamp(token, f"{leg} limit", limit, new_limit)
+        new_trigger = trigger if trigger is None else self._clamp_price(token, trigger)
+        if trigger is not None and new_trigger != trigger and new_trigger is not None:
+            self._note_clamp(token, f"{leg} trigger", trigger, new_trigger)
+        limit, trigger = new_limit, new_trigger
         with self.db.begin() as conn:
             seq = store.next_exit_seq(conn, position_id)
             req = OrderRequest(

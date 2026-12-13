@@ -93,7 +93,9 @@ def bars(price: Callable[[int], float], volume: Callable[[int], int]) -> list[Ba
     return out
 
 
-def universe() -> DayUniverse:
+def universe(
+    band_low: float = 80.0, band_high: float = 120.0, *, fixed: bool = False
+) -> DayUniverse:
     ctx = InstrumentDay(
         token=TOKEN,
         symbol="TESTSTK",
@@ -101,9 +103,10 @@ def universe() -> DayUniverse:
         prev_close=100.0,
         atr=4.0,
         rvol_baseline=None,
-        band_low=80.0,
-        band_high=120.0,
+        band_low=band_low,
+        band_high=band_high,
         short_eligible=True,
+        band_fixed=fixed,
     )
     return DayUniverse(DAY, {TOKEN: Member(ctx, Bucket.A, 5e8, {"ban": Label.VERIFIED})})
 
@@ -128,11 +131,12 @@ async def replay(
     settings: Settings,
     strategy: Scripted,
     day_bars: list[Bar],
+    uni: DayUniverse | None = None,
 ) -> tuple[uuid.UUID, dict[str, Any]]:
     result = await run_replay_day(
         db=db,
         settings=settings,
-        universe=universe(),
+        universe=uni or universe(),
         events=events_from_bars(DAY, {TOKEN: day_bars}),
         strategies=[strategy],
         plan=default_plan(DAY, settings),
@@ -186,6 +190,46 @@ async def test_target_exit_by_modifying_the_stop(db: Engine, settings: Settings)
     assert pos.max_entered_qty == 333
     assert pos.net_pnl > 0
     assert legs(db, pos.id) == [("ENTRY", "LIMIT"), ("STOP", "LIMIT")]  # stop became the exit
+
+
+def _clamp_alerts(db: Engine) -> int:
+    with db.begin() as conn:
+        return int(
+            conn.execute(
+                text(
+                    "SELECT count(*) FROM alerts_outbox a JOIN events e ON e.id = a.event_id"
+                    " WHERE e.type = 'ORDER_PRICE_CLAMPED'"
+                )
+            ).scalar_one()
+        )
+
+
+@pytest.mark.req("A-DAY-END", "FR-09")
+async def test_stop_limit_outside_a_fixed_band_is_clamped_and_still_exits(
+    db: Engine, settings: Settings
+) -> None:
+    # Band low 98.973 is off the tick grid; the stop-limit (98.5) lies below it.
+    fixed = universe(98.973, 110.0, fixed=True)
+    before = _clamp_alerts(db)
+    s = Scripted(Side.LONG, {30: proposal(Side.LONG)})
+    run_id, summary = await replay(db, settings, s, bars(flat(100.0), busy), fixed)
+    assert summary["exits"] == {"flatten": 1}
+    assert positions(db, run_id)[0].state == "CLOSED"
+    assert _clamp_alerts(db) > before
+
+
+@pytest.mark.req("A-DAY-END", "FR-09")
+async def test_dynamic_band_never_rejects_or_traps_a_stop(db: Engine, settings: Settings) -> None:
+    # "No Band" stock: the +-10% estimate (here tight, 99.5 to 100.5) is not an exchange limit.
+    dynamic = universe(99.5, 100.5, fixed=False)
+    before = _clamp_alerts(db)
+    s = Scripted(Side.LONG, {30: proposal(Side.LONG)})
+    run_id, _ = await replay(
+        db, settings, s, bars(lambda i: 100.0 if i < 60 else 98.0, busy), dynamic
+    )
+    assert positions(db, run_id)[0].state == "CLOSED"
+    assert positions(db, run_id)[0].net_qty == 0
+    assert _clamp_alerts(db) == before
 
 
 @pytest.mark.req("A-DAY-END", "FR-09")

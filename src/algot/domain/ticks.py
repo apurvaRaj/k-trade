@@ -19,8 +19,18 @@ def round_to_tick(price: float, tick_paise: int, *, up: bool) -> float:
     return steps * tick_paise / 100
 
 
+def inward_band(low: float, high: float, tick_paise: int) -> tuple[float, float]:
+    """The price band as orders may use it: low rounded up and high rounded down to the tick.
+
+    NSE band levels are not tick multiples (previous close 99.97 x 0.9 = 89.973), so the
+    nearest valid price inside the band is the rounded-in limit. One place for the paper
+    broker, the OMS and the exit ladder, so an order is never priced just outside the band.
+    """
+    return round_to_tick(low, tick_paise, up=True), round_to_tick(high, tick_paise, up=False)
+
+
 def tick_rupees(tick_paise: int) -> float:
     return tick_paise / 100
 
 
-__all__ = ["round_to_tick", "tick_rupees", "to_paise"]
+__all__ = ["inward_band", "round_to_tick", "tick_rupees", "to_paise"]

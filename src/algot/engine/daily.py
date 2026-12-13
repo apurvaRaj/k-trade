@@ -52,6 +52,7 @@ from algot.broker.paper import PaperBroker
 from algot.broker.ratelimit import RateLimitedBroker
 from algot.clock import IST, Clock
 from algot.domain.types import Side
+from algot.engine.bands import exchange_band_limits
 from algot.engine.commands import CommandProcessor
 from algot.engine.session import SessionRefused, TradingSession, plan_session
 from algot.marketdata.bars import Bar as LiveBar
@@ -401,10 +402,7 @@ class TradingDaemon:
             now=self.clock.now,
             slippage_ticks=cfg.paper.slippage_ticks,
             volume_cap_pct=cfg.paper.volume_cap_pct,
-            bands={
-                t: (Decimal(str(m.ctx.band_low)), Decimal(str(m.ctx.band_high)))
-                for t, m in universe.members.items()
-            },
+            bands=exchange_band_limits(universe.members),
             margin_capital=cfg.capital.capital_inr * cfg.capital.leverage,
         )
         if state == "resumed":
@@ -434,6 +432,7 @@ class TradingDaemon:
             oms=cfg.oms,
             gate=self.gate,
             now=self.clock.now,
+            band_limits=exchange_band_limits(universe.members),
         )
         delay = timedelta(seconds=cfg.market_data.bar_close_delay_seconds)
         recorder = None
