@@ -233,6 +233,50 @@ def test_surveillance_snapshot_and_history(db: Engine, tmp_path: Path) -> None:
     assert "| SURVEILLANCE | 4 | 1 | 2026-03-06 |" in md
 
 
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE", "A-DATA-PROVENANCE")
+def test_archive_surveillance_list_applies_to_the_next_session(db: Engine, tmp_path: Path) -> None:
+    files = [
+        FIX / "surveillance" / "REG_IND020326.csv",
+        FIX / "surveillance" / "REG1_IND030326.csv",
+    ]
+    rep = cl.load_reg_ind_files(db, files, DAYS)
+    assert rep.ok, rep.errors
+    assert rep.dates == [DAYS[1], DAYS[2]]  # dated 2 and 3 March: apply on 3 and 4 March
+    assert rep.rows == 5
+    again = cl.load_reg_ind_files(db, files, DAYS)
+    assert (again.dates, again.already, again.new_files) == ([], [DAYS[1], DAYS[2]], 0)
+    with db.connect() as conn:
+        ev = load_evidence(conn, DAYS[0], DAYS[-1])
+        cov = covered_dates(conn, DAYS[0], DAYS[-1])
+        src = conn.execute(
+            text("SELECT source, file_date FROM compliance_files ORDER BY file_date")
+        ).all()
+    assert cov[Dataset.SURVEILLANCE] == {DAYS[1], DAYS[2]}  # ASM and GSM both claimed
+    assert [tuple(r) for r in src] == [
+        ("nse_archive_reg_ind", date(2026, 3, 2)),
+        ("nse_archive_reg_ind", date(2026, 3, 3)),
+    ]
+    assert ev.under_surveillance("BBB", DAYS[1]) is True  # GSM IV
+    assert ev.under_surveillance("AAA", DAYS[1]) is False
+    assert ev.under_surveillance("AAA", DAYS[2]) is True  # long-term ASM
+    assert ev.under_surveillance("BBB", DAYS[2]) is False
+    assert ev.under_surveillance("NEWCO", DAYS[2]) is True  # OLDCO, resolved
+    assert ev.under_surveillance("AAA", DAYS[0]) is None
+    # A different file for a covered date is refused; a bad name or layout claims nothing.
+    other = tmp_path / "REG_IND030326.csv"
+    other.write_bytes(files[1].read_bytes().replace(b"AAA,100,1", b"AAA,100,2"))
+    unnamed = tmp_path / "surveillance.csv"
+    unnamed.write_bytes(files[1].read_bytes())
+    late = tmp_path / "REG1_IND060326.csv"
+    late.write_bytes(files[1].read_bytes())
+    errs = cl.load_reg_ind_files(db, [other, unnamed, late], DAYS).errors
+    assert len(errs) == 3
+    assert "already covered" in errs[0]
+    assert "REG1_IND" in errs[1]
+    assert "no session after" in errs[2]
+    assert cl.load_reg_ind_files(db, [other], DAYS, replace=True).dates == [DAYS[2]]
+
+
 @pytest.mark.req("A-COMPLIANCE-EVIDENCE", "A-FILTER-EVIDENCE")
 def test_dataset_reads_loaded_evidence_and_hashes_it(db: Engine) -> None:
     cl.load_ban_files(db, sorted((FIX / "fo_ban").iterdir()))
@@ -305,6 +349,15 @@ def test_cli_compliance_commands(
         ).scalars()
         kinds = sorted((p if isinstance(p, dict) else json.loads(p))["dataset"] for p in payloads)
     assert kinds == ["FO_BAN", "FO_BAN", "PRICE_BAND", "SURVEILLANCE", "SURVEILLANCE"]
+    arch = _copy(FIX / "surveillance", tmp_path / "reg")
+    for extra in arch.iterdir():
+        if not extra.name.startswith("REG"):
+            extra.unlink()
+    capsys.readouterr()
+    reg = ["--archive", "--dir", str(arch), "--replace"]
+    assert main(["data", "compliance-surveillance", *base, *reg]) == 0
+    assert "SURVEILLANCE: 2 files (2 new)" in capsys.readouterr().out
+    assert main(["data", "compliance-surveillance", *base, "--archive", "--dir", str(empty)]) == 1
     bad_at = ["--fetched-at", "2026-03-02T20:00:00"]
     with pytest.raises(SystemExit):
         main(["data", "compliance-surveillance", *base, *snap, *bad_at])

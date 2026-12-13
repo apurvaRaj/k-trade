@@ -109,10 +109,22 @@ def add_parser(
     p = compliance("compliance-surveillance", "load ASM/GSM lists (snapshot or history CSV)")
     sv = p.add_mutually_exclusive_group(required=True)
     sv.add_argument("--snapshot", nargs=2, type=Path, metavar=("ASM_JSON", "GSM_JSON"))
-    sv.add_argument("--download", action="store_true", help="fetch today's ASM and GSM lists")
+    sv.add_argument(
+        "--download", action="store_true", help="fetch today's ASM and GSM lists (NSE API)"
+    )
+    sv.add_argument(
+        "--archive",
+        action="store_true",
+        help="load NSE archive lists REG1_IND/REG_IND<DDMMYY>.csv from --dir (with "
+        "--download-from/--download-to: fetch them first); a list dated D applies to the "
+        "next session",
+    )
     sv.add_argument("--intervals", type=Path, help="history CSV (docs/compliance.md)")
     p.add_argument("--covers-from", type=date.fromisoformat, help="with --intervals")
     p.add_argument("--covers-to", type=date.fromisoformat, help="with --intervals")
+    p.add_argument("--dir", type=Path, help="with --archive; default <data_dir>/compliance/reg_ind")
+    p.add_argument("--download-from", type=date.fromisoformat, help="with --archive: file date")
+    p.add_argument("--download-to", type=date.fromisoformat, help="with --archive: file date")
     p = cmd("compliance-coverage", "report sessions without compliance evidence")
     p.add_argument("--from", dest="start", type=date.fromisoformat, required=True)
     p.add_argument("--to", dest="end", type=date.fromisoformat, required=True)
@@ -447,6 +459,21 @@ def _compliance(
             rep = cl.load_surveillance_intervals(
                 engine, args.intervals, args.covers_from, args.covers_to, trading, **opts
             )
+        elif args.archive:
+            dest = args.dir or root / "reg_ind"
+            if args.download_from is not None:
+                end = args.download_to or args.download_from
+                days = [d for d in trading if args.download_from <= d <= end]
+                got = cf.download_reg_ind(days, dest, now)
+                print(
+                    f"download: {len(got.saved)} saved, {len(got.present)} already present, "
+                    f"NSE had no file for {len(got.missing)} sessions"
+                )
+            files = cf.reg_ind_files(dest)
+            if not files:
+                print(f"no REG1_IND/REG_IND files in {dest}")
+                return 1
+            rep = cl.load_reg_ind_files(engine, files, trading, **opts)
         else:
             if args.download:
                 asm, gsm = cf.fetch_surveillance(dest, now)

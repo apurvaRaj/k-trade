@@ -17,13 +17,14 @@ def cal() -> NseCalendar:
     return NseCalendar.load()
 
 
-def test_2026_has_the_fifteen_weekday_holidays_of_the_nse_circular(cal: NseCalendar) -> None:
+def test_2026_has_the_circulars_fifteen_weekday_holidays_plus_15_jan(cal: NseCalendar) -> None:
     holidays = [
         d.trade_date
         for d in cal.days(date(2026, 1, 1), date(2026, 12, 31))
         if d.session_type == "HOLIDAY" and d.trade_date.weekday() < 5
     ]
-    assert len(holidays) == 15
+    assert len(holidays) == 16  # 15 from the annual circular, 15 Jan added later
+    assert date(2026, 1, 15) in holidays  # Maharashtra municipal elections (CMTR72260)
     assert date(2026, 3, 3) in holidays  # Holi
     assert date(2026, 11, 10) in holidays  # Diwali Balipratipada
 

@@ -68,3 +68,13 @@ def test_kite_part_watches_the_token_file_the_engine_reads() -> None:
     name = Path(PaperBrokerConfig().kite_session_file).name
     assert f"PathChanged=@HOST_DIR@/kite/{name}" in _unit("algot-preopen-kite.path")
     assert "ExecStart=@REPO@/deploy/preopen.sh --kite" in _unit("algot-preopen-kite.service")
+
+
+def test_preopen_loads_surveillance_from_the_nse_archive_and_recent_band_lists() -> None:
+    script = (ROOT / "deploy" / "preopen.sh").read_text(encoding="utf-8")
+    assert (
+        'compliance-surveillance --env "$env_name" --archive '
+        '--download-from "$since" --download-to "$prev"' in script
+    )
+    assert 'compliance-bands --env "$env_name" --download-from "$since"' in script
+    assert "--download\n" not in script  # the www.nseindia.com API refuses the VPS (403)

@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from algot.marketdata.compliance.parsers import file_date_from_name
+from algot.marketdata.compliance.parsers import file_date_from_name, reg_ind_file
 from algot.marketdata.compliance.store import Dataset, SourceFile
 
 ARCHIVE_ROOT = "https://nsearchives.nseindia.com"
@@ -38,6 +38,15 @@ def ban_url(d: date) -> str:
 
 def band_url(d: date) -> str:
     return f"{ARCHIVE_ROOT}/content/equities/sec_list_{d:%d%m%Y}.csv"
+
+
+def reg_ind_urls(d: date) -> tuple[str, str]:
+    """NSE archive surveillance list for file date ``d``: REG1_IND first, then REG_IND.
+
+    REG1_IND is what NSE publishes now (about 20:05 IST); older dates only have REG_IND.
+    """
+    base = f"{ARCHIVE_ROOT}/content/cm"
+    return f"{base}/REG1_IND{d:%d%m%y}.csv", f"{base}/REG_IND{d:%d%m%y}.csv"
 
 
 def _client() -> httpx.Client:
@@ -96,6 +105,54 @@ def download_daily(
         if client is None:
             http.close()
     return out
+
+
+def download_reg_ind(
+    days: Iterable[date],
+    dest: Path,
+    now: Now,
+    *,
+    client: httpx.Client | None = None,
+) -> DownloadResult:
+    """Fetch one archive surveillance list per day, trying REG1_IND and then REG_IND."""
+    dest.mkdir(parents=True, exist_ok=True)
+    out = DownloadResult()
+    http = client or _client()
+    try:
+        for d in days:
+            urls = reg_ind_urls(d)
+            targets = [dest / u.rsplit("/", 1)[-1] for u in urls]
+            have = [t for t in targets if t.exists()]
+            if have:
+                out.present.append(have[0])
+                continue
+            for url, target in zip(urls, targets, strict=True):
+                resp = http.get(url)
+                if resp.status_code == 404:
+                    continue
+                resp.raise_for_status()
+                _save(target, resp, url, now())
+                out.saved.append(target)
+                break
+            else:
+                out.missing.append(d)
+    finally:
+        if client is None:
+            http.close()
+    return out
+
+
+def reg_ind_files(directory: Path) -> list[Path]:
+    """Archive surveillance lists in ``directory``, one per file date (REG1_IND preferred)."""
+    best: dict[date, tuple[bool, Path]] = {}
+    for p in data_files(directory, (".csv",)):
+        info = reg_ind_file(p.name)
+        if info is None:
+            continue
+        d, is_reg1 = info
+        if d not in best or (is_reg1 and not best[d][0]):
+            best[d] = (is_reg1, p)
+    return [best[d][1] for d in sorted(best)]
 
 
 def fetch_surveillance(
@@ -178,7 +235,10 @@ __all__ = [
     "band_url",
     "data_files",
     "download_daily",
+    "download_reg_ind",
     "fetch_surveillance",
+    "reg_ind_files",
+    "reg_ind_urls",
     "sidecar",
     "source_from_path",
 ]

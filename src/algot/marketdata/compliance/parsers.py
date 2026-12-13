@@ -14,6 +14,11 @@ docs/compliance.md):
 - ASM: ``/api/reportASM`` JSON, ``{"longterm": {"data": [...]}, "shortterm": {"data": [...]}}``.
 - GSM: ``/api/reportGSM`` JSON, a list of rows (or ``{"data": [...]}``) with ``symbol`` and
   ``gsmStage``.
+- NSE archive surveillance list: ``REG1_IND<DDMMYY>.csv`` (and the older name
+  ``REG_IND<DDMMYY>.csv``) from ``nsearchives.nseindia.com/content/cm/``, one row per symbol
+  with columns Symbol, GSM, Long Term ASM, Short Term ASM, IRP, ESM and a column for
+  derivative contracts leaving F&O. ``100`` or blank means "not in that framework"; any other
+  value is the stage. Only the GSM, ASM and ESM columns are read (docs/compliance.md).
 - Surveillance intervals (backfill): our own CSV, ``symbol,framework,stage,from_date,
   to_date,source_ref``, for history rebuilt from NSE circulars or bought from a vendor.
 """
@@ -24,6 +29,7 @@ import csv
 import io
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -34,6 +40,7 @@ _BAN_HEADER = re.compile(r"trade\s+date\s*[:\-]?\s*(\d{1,2}-[A-Za-z]{3}-\d{4})",
 _BAN_ROW = re.compile(r"^\s*\d+\s*,\s*([A-Za-z0-9&\-_.]+)\s*,?\s*$")
 _NIL = re.compile(r"^\s*(nil|none|no securities.*)\s*$", re.IGNORECASE)
 _FILE_DATE = re.compile(r"(\d{2})(\d{2})(\d{4})")
+_REG_IND_NAME = re.compile(r"^REG(1?)_IND(\d{2})(\d{2})(\d{2})\.csv$", re.IGNORECASE)
 
 
 class ComplianceParseError(Exception):
@@ -202,6 +209,84 @@ def parse_gsm_json(content: bytes) -> list[SurveillanceRow]:
     ]
 
 
+def reg_ind_file(name: str) -> tuple[date, bool] | None:
+    """(file date, is REG1_IND) for an NSE archive surveillance file name, else None."""
+    m = _REG_IND_NAME.match(name)
+    if m is None:
+        return None
+    try:
+        d = date(2000 + int(m.group(4)), int(m.group(3)), int(m.group(2)))
+    except ValueError:
+        return None
+    return d, m.group(1) == "1"
+
+
+def _norm(name: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", name.lower()).split())
+
+
+def _asm(h: str) -> bool:
+    return "asm" in h.split() or "additional surveillance" in h
+
+
+# Framework columns read from the archive file, matched on the normalised header (lower case,
+# words only), e.g. "GSM", "Long Term ASM", "Short_Term_ASM", "ESM". IRP and the F&O-exit
+# column are not read (docs/compliance.md, "please confirm").
+_REG_IND_COLUMNS: tuple[tuple[str, Callable[[str], bool]], ...] = (
+    ("GSM", lambda h: "gsm" in h.split() or "graded surveillance" in h),
+    ("ASM_LT", lambda h: _asm(h) and "long" in h.split()),
+    ("ASM_ST", lambda h: _asm(h) and "short" in h.split()),
+    ("ESM", lambda h: "esm" in h.split() or "enhanced surveillance" in h),
+)
+REG_IND_NOT_LISTED = Decimal(100)
+
+
+def _reg_ind_stage(value: str) -> str | None:
+    v = value.strip()
+    if not v:
+        return None
+    try:
+        if Decimal(v) == REG_IND_NOT_LISTED:
+            return None
+    except InvalidOperation:
+        pass  # a non-numeric marker: treat as listed (fail closed)
+    return v
+
+
+def parse_reg_ind(content: bytes) -> list[SurveillanceRow]:
+    """NSE archive surveillance list: one row per symbol and framework the symbol is in."""
+    reader = csv.DictReader(io.StringIO(_text(content)))
+    headers = [f for f in reader.fieldnames or [] if f is not None]
+    by_norm = {_norm(f): f for f in headers}
+    if "symbol" not in by_norm:
+        raise ComplianceParseError("surveillance list lacks a Symbol column")
+    cols: list[tuple[str, str]] = []
+    for framework, match in _REG_IND_COLUMNS:
+        found = [orig for h, orig in by_norm.items() if match(h)]
+        if len(found) != 1:
+            raise ComplianceParseError(
+                f"surveillance list needs exactly one {framework} column, found {found}"
+            )
+        cols.append((framework, found[0]))
+    sym_col = by_norm["symbol"]
+    out: list[SurveillanceRow] = []
+    symbols = 0
+    for n, row in enumerate(reader, start=2):
+        if not any((v or "").strip() for v in row.values() if isinstance(v, str)):
+            continue
+        sym = (row.get(sym_col) or "").strip().upper()
+        if not sym:
+            raise ComplianceParseError(f"line {n}: surveillance row without a symbol")
+        symbols += 1
+        for framework, col in cols:
+            stage = _reg_ind_stage(row.get(col) or "")
+            if stage is not None:
+                out.append(SurveillanceRow(sym, framework, stage))
+    if symbols == 0:
+        raise ComplianceParseError("surveillance list has no rows (a complete list never is empty)")
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class SurveillanceInterval:
     symbol: str
@@ -248,6 +333,7 @@ def parse_surveillance_intervals(content: bytes) -> list[SurveillanceInterval]:
 __all__ = [
     "FRAMEWORKS",
     "INTERVAL_COLUMNS",
+    "REG_IND_NOT_LISTED",
     "BanList",
     "BandRow",
     "ComplianceParseError",
@@ -258,5 +344,7 @@ __all__ = [
     "parse_ban_list",
     "parse_gsm_json",
     "parse_price_bands",
+    "parse_reg_ind",
     "parse_surveillance_intervals",
+    "reg_ind_file",
 ]

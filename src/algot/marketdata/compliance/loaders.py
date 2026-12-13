@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from dataclasses import replace as dc_replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,9 @@ from algot.marketdata.compliance.parsers import (
     parse_ban_list,
     parse_gsm_json,
     parse_price_bands,
+    parse_reg_ind,
     parse_surveillance_intervals,
+    reg_ind_file,
 )
 from algot.marketdata.compliance.store import (
     ComplianceEvidence,
@@ -37,6 +40,7 @@ from algot.marketdata.compliance.store import (
     store_ban_list,
     store_price_bands,
     store_surveillance_intervals,
+    store_surveillance_list,
     store_surveillance_snapshot,
 )
 from algot.marketdata.symbol_changes import load_resolver
@@ -165,6 +169,39 @@ def load_surveillance_snapshot(
     return rep
 
 
+def load_reg_ind_files(
+    engine: Engine,
+    files: Sequence[Path],
+    sessions: Sequence[date],
+    *,
+    fetched_at: datetime | None = None,
+    replace: bool = False,
+) -> LoadReport:
+    """NSE archive surveillance lists: a list dated D (published after D's close, about
+    20:05 IST) is complete for ASM and GSM on the next session, like a band list."""
+    rep = LoadReport(Dataset.SURVEILLANCE)
+    for path in files:
+        try:
+            info = reg_ind_file(path.name)
+            if info is None:
+                raise EffectiveDateError("file name is not REG1_IND<DDMMYY>.csv or REG_IND<...>")
+            src = source_from_path(
+                path, Dataset.SURVEILLANCE, "nse_archive_reg_ind", fetched_at=fetched_at
+            )
+            src = dc_replace(src, file_date=info[0])
+            rows = parse_reg_ind(src.content)
+            trade_date = next_session(info[0], sessions)
+            with engine.begin() as conn:
+                rep.add(
+                    store_surveillance_list(
+                        conn, src, rows, trade_date, load_resolver(conn), replace=replace
+                    )
+                )
+        except LOAD_ERRORS as exc:
+            rep.errors.append(f"{path.name}: {exc}")
+    return rep
+
+
 def load_surveillance_intervals(
     engine: Engine,
     path: Path,
@@ -245,6 +282,7 @@ __all__ = [
     "coverage_report",
     "load_ban_files",
     "load_band_files",
+    "load_reg_ind_files",
     "load_surveillance_intervals",
     "load_surveillance_snapshot",
 ]
