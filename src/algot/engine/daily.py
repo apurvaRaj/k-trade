@@ -255,6 +255,7 @@ class TradingDaemon:
             db, mode=self.mode, now=clock.now, session_close=self.cfg.session.close
         )
         self.session: TradingSession | None = None
+        self._background: set[asyncio.Task[None]] = set()
         self.results: list[DayResult] = []
         self.processed = 0  # feed events handled by the session (tests and logs)
         self.iterations = 0  # passes of the session loop
@@ -300,10 +301,10 @@ class TradingDaemon:
         return data_dir / "ticks"
 
     @staticmethod
-    async def _compress_recordings(ticks_dir: Path) -> None:
+    async def _compress_recordings(ticks_dir: Path, keep: Path | None = None) -> None:
         """Gzip closed recordings in a worker thread; a failure never reaches trading."""
         try:
-            await asyncio.to_thread(compress_finished_recordings, ticks_dir)
+            await asyncio.to_thread(compress_finished_recordings, ticks_dir, keep=keep)
         except Exception:
             log.exception("tick recording compression failed")
 
@@ -481,10 +482,15 @@ class TradingDaemon:
             now=self.clock.now,
         )
         delay = timedelta(seconds=cfg.market_data.bar_close_delay_seconds)
-        ticks_dir = self._ticks_dir(cfg) if cfg.paper.record_ticks else None
-        if ticks_dir is not None:  # earlier days and parts; off the event loop
-            await self._compress_recordings(ticks_dir)
         recorder = self._tick_recorder(cfg, day)
+        if cfg.paper.record_ticks:  # earlier parts: in the background, never delay the session
+            task = asyncio.create_task(
+                self._compress_recordings(
+                    self._ticks_dir(cfg), keep=recorder.path if recorder else None
+                )
+            )
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
         bars = LiveBarService(
             BarBuilder(plan.open_at, plan.close_at, close_delay=delay),
             self.db,
