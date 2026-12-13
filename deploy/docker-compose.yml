@@ -2,8 +2,9 @@
 #   docker compose -f deploy/docker-compose.yml up -d postgres
 #   docker compose -f deploy/docker-compose.yml run --rm engine-migrate
 #   docker compose -f deploy/docker-compose.yml up engine
-# Market-data jobs and the daily Kite login run in the one-off `jobs` service; see
-# docs/marketdata.md ("Running the jobs in Docker") for the host folders and commands.
+# Market-data jobs, the daily Kite login and the pre-open routine (deploy/preopen.sh) run in
+# the one-off `jobs` service; see docs/marketdata.md ("Running the jobs in Docker") for the
+# host folders and commands.
 # Production adds the API, Caddy, WAL archiving and Tailscale (M5).
 name: algot
 
@@ -41,8 +42,18 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile
     command: ["engine", "--env", "paper"]
+    # The scheduled paper engine (ADR-0023) opens the Kite tick feed, so it needs the API key
+    # and the day's access token. It gets only the key: the API secret stays with `kite login`
+    # in the jobs service. The token is not an env_file here because it changes every day; the
+    # engine re-reads paper.kite_session_file (/app/var/kite/kite-token.env) each morning from
+    # the read-only kite/ mount. See docs/marketdata.md ("Running the jobs in Docker").
+    env_file:
+      - path: ${ALGOT_HOST_DIR:-../var}/kite-api-key.env
+        required: true
     environment:
       ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
+    volumes:
+      - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -54,6 +65,7 @@ services:
   # Host folders under ALGOT_HOST_DIR (default: the repo's git-ignored var/):
   #   kite.env              ALGOT_KITE_API_KEY and ALGOT_KITE_API_SECRET; read by compose, never
   #                         mounted. Root-only (0600) on the server; never in git.
+  #   kite-api-key.env      ALGOT_KITE_API_KEY only, for the engine service. Root-only (0600).
   #   kite/kite-token.env   the day's ALGOT_KITE_ACCESS_TOKEN, written by `kite login`.
   #   data/                 tick recordings, NSE downloads and reports (market_data.data_dir).
   # kite/ and data/ must exist and belong to uid 10001 (the image's algot user).

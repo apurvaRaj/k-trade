@@ -72,6 +72,11 @@ is refused. A day that does not fit the frozen times, or has an empty universe, 
 with an alert. A refused login during the session alerts and ends the feed; entries then
 stop on stale data while exits keep running on the clock.
 
+In Docker the `engine` service gets `ALGOT_KITE_API_KEY` from `$ALGOT_HOST_DIR/kite-api-key.env`
+and reads the token file from the read-only `kite/` mount; the day's data must be loaded by
+`deploy/preopen.sh` after the login and before 09:00 (docs/marketdata.md, "Every trading
+morning").
+
 ### Operator commands
 
 ```bash
@@ -200,3 +205,13 @@ M4c (this PR):
     at 50x), NFR-09 (correlation id bar to fill), A-ONE-EXIT-ORDER (stop fills during a target
     modify), A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT (REVERSED handling and incident
     closure). `Current milestone` in the traceability matrix stays at M1.
+17. **F&O membership on the live day.** Membership comes from F&O bhavcopies, and day D's
+    bhavcopy exists only after D's close. In the morning the newest period ends at P (the
+    previous session), so `DbDataset.evidence` gives `fo_member = False` for D and the
+    acceptance universe drops every stock: the engine would refuse every day as "empty
+    universe". `deploy/preopen.sh` cannot fix this with data. A code or spec decision is
+    needed, for example "membership on D = membership on P, unless NSE's exclusion circular
+    says otherwise" (spec v1.1 territory). Found while wiring deploy; not changed here.
+18. **Pre-open data is a manual step.** `deploy/preopen.sh` runs by hand after the Kite login.
+    A systemd timer could run the NSE part at 08:35 and the rest once the token file appears,
+    if you want it unattended.

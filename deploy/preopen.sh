@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Pre-open data routine for the scheduled paper engine (ADR-0023).
+#
+# The engine builds the day's universe at session.universe_build (09:00 IST) and fails
+# closed: an instrument-day without F&O ban, ASM/GSM and price-band evidence, or without
+# history for RVOL, is not eligible (ADR-0019). This script loads what day D needs:
+#
+#   1. calendar-sync                       NSE calendar into trading_calendar (idempotent)
+#   2. compliance-ban    for D             ban list for trade date D (NSE, evening of D-1)
+#   3. compliance-bands  file date P       sec_list of the previous session P applies to D
+#   4. compliance-surveillance --download  today's ASM/GSM lists (applies to the next open)
+#   5. fo-membership     bhavcopy of P     F&O membership up to P
+#   6. instruments-sync  for D             Kite instrument master (needs today's login)
+#   7. backfill          P to P            previous session's 1-minute candles, all F&O members
+#   8. compliance-coverage D to D          report; exits 1 while D still lacks evidence
+#
+# Steps 1-5 use public NSE files only. Steps 6-7 need today's Kite login, so run this after
+#   algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env
+# and before 09:00 IST. Every step is safe to re-run. Run on the VPS (NSE refuses most cloud
+# addresses), from anywhere:
+#
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh            # day D = today in IST
+#   ALGOT_HOST_DIR=/srv/algot deploy/preopen.sh 2026-12-14 # an explicit day
+#
+# Exit status: 0 when every step passed, 1 when any step failed (the rest still run, so one
+# NSE outage does not block the Kite steps), 2 when the Kite login from today is missing.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+compose=(docker compose -f "$here/docker-compose.yml")
+env_name="${ALGOT_PREOPEN_ENV:-paper}"
+day="${1:-$(TZ=Asia/Kolkata date +%F)}"
+
+run_job() { "${compose[@]}" run --rm -T jobs "$@"; }
+
+# The previous session and the token check come from the image's own code, so the calendar
+# and the freshness rule (written after 06:00 IST today) match the engine exactly.
+info="$("${compose[@]}" run --rm -T --entrypoint /app/.venv/bin/python jobs -c '
+import sys
+from datetime import date, datetime, time
+from pathlib import Path
+from algot.clock import IST
+from algot.engine.daily import REPO_ROOT, TOKEN_FRESH_FROM, read_access_token
+from algot.marketdata.calendar import NseCalendar
+from algot.settings import load_settings
+
+d = date.fromisoformat(sys.argv[1])
+cal = NseCalendar.load()
+if not cal.day(d, "FO").is_trading:
+    print(f"closed {d}")
+    raise SystemExit(0)
+s = load_settings(sys.argv[2], REPO_ROOT / "config")
+p = Path(s.config.paper.kite_session_file)
+p = p if p.is_absolute() else REPO_ROOT / p
+fresh = read_access_token(p, fresh_after=datetime.combine(d, TOKEN_FRESH_FROM, tzinfo=IST))
+print(cal.previous_trading_day(d), "token" if fresh else "no-token")
+' "$day" "$env_name")" || { echo "preopen: could not read the calendar in the image" >&2; exit 1; }
+
+read -r prev token <<<"$info"
+if [[ "$prev" == "closed" ]]; then
+  echo "preopen: $day is not an F&O trading day; nothing to do"
+  exit 0
+fi
+echo "preopen: day $day, previous session $prev, Kite login from today: $token"
+
+failed=()
+step() {
+  local name="$1"; shift
+  echo "== $name"
+  if ! run_job "$@"; then
+    failed+=("$name")
+  fi
+}
+
+step calendar-sync           data calendar-sync --env "$env_name"
+step compliance-ban          data compliance-ban --env "$env_name" --download-from "$day" --download-to "$day"
+step compliance-bands        data compliance-bands --env "$env_name" --download-from "$prev" --download-to "$prev"
+step compliance-surveillance data compliance-surveillance --env "$env_name" --download
+step fo-membership           data fo-membership --env "$env_name" --download-from "$prev" --download-to "$prev"
+
+if [[ "$token" != "token" ]]; then
+  echo "preopen: no Kite login from today in kite/kite-token.env. Log in, then run this again:" >&2
+  echo "  docker compose -f deploy/docker-compose.yml run --rm jobs kite login --env $env_name --token-file /app/var/kite/kite-token.env" >&2
+  exit 2
+fi
+
+step instruments-sync        data instruments-sync --env "$env_name" --date "$day"
+step backfill                data backfill --env "$env_name" --from "$prev" --to "$prev"
+step compliance-coverage     data compliance-coverage --env "$env_name" --from "$day" --to "$day"
+
+if ((${#failed[@]})); then
+  echo "preopen: FAILED steps: ${failed[*]}. The engine will exclude instruments without evidence." >&2
+  exit 1
+fi
+echo "preopen: all steps passed for $day"
