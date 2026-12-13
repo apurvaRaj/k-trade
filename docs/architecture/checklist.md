@@ -9,7 +9,7 @@ the addendum.
 | M1 Foundation | Done: merged 7 Dec 2026, CI green | See below |
 | M2 Market data | Built and merged; real-data gate waits for Kite keys | See [../marketdata.md](../marketdata.md) |
 | M3 Research and backtest | Engine merged; compliance loaders in review (PR #7); real-data runs wait for Kite keys | See [../backtest.md](../backtest.md) |
-| M4 Trading engine (paper) | Not started | |
+| M4 Trading engine (paper) | In progress: M4a (OMS, paper broker, runtime risk) | [oms.md](../oms.md) |
 | M5 Production readiness | Not started | Includes Zerodha written confirmations |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |
 | M7 Small live | Not started | |
@@ -34,6 +34,20 @@ down cleanly.
 - [x] ADRs 0001 to 0015
 - [x] Requirements traceability matrix and its CI check
 - [x] CI green on GitHub (confirmed on the pull request)
+
+## M4 Trading engine (paper)
+
+Gate: the engine trades on live or replayed prices with the paper broker; every M4
+traceability row is `tested`.
+
+- [x] M4a: broker order interface and paper broker (ADR-0021)
+- [x] M4a: OMS order state, deterministic ids, intent before call, UNKNOWN handling
+- [x] M4a: stop resizing on partial fills, exits by modifying the stop, flatten order
+- [x] M4a: modification cap and one live exit-side order per position (ADR-0022, migration 0005)
+- [x] M4a: runtime pre-trade risk with working and UNKNOWN orders, hard ceilings re-checked
+- [x] M4a: venture-stop latch and daily ledger
+- [ ] M4b: engine loop, time exits, flatten, day-end escalation, session close from the calendar
+- [ ] M4c: breakers, kill switch, alerts outbox, reconciliation, rate limiter
 
 ## Carried forward
 

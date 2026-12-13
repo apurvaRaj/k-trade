@@ -62,6 +62,7 @@ def test_config_hash_is_stable_and_changes_with_content(tmp_path: Path) -> None:
         ({"session": {"flatten": "15:25", "flatten_escalate": "15:26"}}, "hard order window"),
         ({"session": {"entry_window_start": "09:10"}}, "hard order window"),
         ({"product": "CNC"}, "product"),
+        ({"oms": {"modify_soft_cap": 25}}, "modify_soft_cap"),
     ],
 )
 def test_hard_ceilings_cannot_be_raised_by_config(

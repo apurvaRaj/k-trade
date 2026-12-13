@@ -24,5 +24,5 @@ def test_alembic_config_escapes_percent_in_password() -> None:
     assert cfg.get_main_option("sqlalchemy.url") == "postgresql+psycopg://u:p%40ss@h/d"
 
 
-def test_head_revision_is_market_data_schema() -> None:
-    assert head_revision() == "0004"
+def test_head_revision_is_current_schema() -> None:
+    assert head_revision() == "0005"

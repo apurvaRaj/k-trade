@@ -24,7 +24,7 @@ order**. The next real step is the research gate on real data; the next build st
 | M3 Research backtests | Engine merged 11 Dec (PR #6), tested on synthetic data only | [backtest.md](backtest.md) |
 | M3 Compliance loaders | **PR #7 open for Raj's review** (F&O ban, ASM/GSM, price bands; fail closed; ADR-0019, migration 0004) | `docs/compliance.md` on PR #7 |
 | M3 research gate (real data) | Blocked, see "Blockers" | |
-| M4 Trading engine (paper) | Not started | |
+| M4 Trading engine (paper) | M4a (OMS, paper broker, runtime risk) in review; M4b, M4c next | [oms.md](oms.md) |
 | M5 Production readiness | Not started | |
 | M6 Paper trading + broker execution acceptance | Not started | |
 | M7 Small live | Not started; needs Raj's explicit yes | |
@@ -127,8 +127,10 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0018 | Research results as files referenced from `runs`; floats in decisions, tick-exact prices (M3) |
 | 0019 | Compliance evidence with provenance; missing evidence fails closed (M3, PR #7) |
 | 0020 | Command-line daily Kite login for market-data jobs until the M4 callback |
+| 0021 | Paper trading through a PaperBroker; no Kite order adapter in M4 (M4) |
+| 0022 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
 
-Next new ADR: 0021.
+Next new ADR: 0023.
 
 ## Other references
 

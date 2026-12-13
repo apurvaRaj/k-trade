@@ -30,6 +30,8 @@ HARD_MAX_OPEN_POSITIONS = 5
 HARD_MAX_LEVERAGE = Decimal("1")
 HARD_ORDER_WINDOW_START = time(9, 15)
 HARD_ORDER_WINDOW_END = time(15, 20)
+# Kite accepts at most 25 modifications of one order (ADR-0022); paper enforces the same.
+HARD_MAX_MODIFICATIONS = 25
 
 ENVIRONMENTS = ("backtest", "paper", "live")
 Environment = Literal["backtest", "paper", "live"]
@@ -154,6 +156,31 @@ class EngineConfig(_Section):
     shutdown_timeout_seconds: float = Field(gt=0)
 
 
+class OmsConfig(_Section):
+    """Order management (M4). The broker modification cap is a hard ceiling (ADR-0022)."""
+
+    modify_soft_cap: int = Field(default=20, ge=1)
+    broker_call_timeout_seconds: float = Field(default=5, gt=0, le=30)
+    unknown_lookup_attempts: int = Field(default=3, ge=1)
+
+    @model_validator(mode="after")
+    def _ceilings(self) -> Self:
+        if self.modify_soft_cap >= HARD_MAX_MODIFICATIONS:
+            raise ValueError(
+                f"modify_soft_cap {self.modify_soft_cap} must be below the broker cap "
+                f"{HARD_MAX_MODIFICATIONS}: one modification is kept for the final exit"
+            )
+        return self
+
+
+class PaperBrokerConfig(_Section):
+    """Paper fills (ADR-0021): pessimistic, from live ticks, never a Kite order endpoint."""
+
+    slippage_ticks: int = Field(default=1, ge=0)
+    volume_cap_pct: Decimal = Field(default=Decimal("10"), gt=0, le=100)
+    record_ticks: bool = False  # raw tick recording stays off until Zerodha confirms storage
+
+
 class MarketDataConfig(_Section):
     """Bar building, historical ingestion and comparison (M2)."""
 
@@ -199,6 +226,8 @@ class AppConfig(_Section):
     exit_pricing: ExitPricingConfig
     engine: EngineConfig
     market_data: MarketDataConfig = MarketDataConfig()
+    oms: OmsConfig = OmsConfig()
+    paper: PaperBrokerConfig = PaperBrokerConfig()
     research: ResearchConfig = ResearchConfig()
     logging: LoggingConfig = LoggingConfig()
 

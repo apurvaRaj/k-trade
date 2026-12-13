@@ -654,6 +654,7 @@ class Order(Base):
     broker_status: Mapped[str | None]
     pending_action: Mapped[str] = mapped_column(server_default="NONE")
     pending_outcome: Mapped[str | None]
+    modify_count: Mapped[int] = mapped_column(server_default="0")
     created_at: Mapped[datetime] = _created_at()
     submitted_at: Mapped[datetime | None]
     updated_at: Mapped[datetime] = _created_at()
@@ -689,7 +690,22 @@ class Order(Base):
         CheckConstraint(
             "position_id IS NOT NULL OR leg = 'TEST'", name="position_required_unless_test"
         ),
+        # Kite's cap on modifications of one order (ADR-0022).
+        CheckConstraint(
+            "modify_count >= 0 AND modify_count <= 25", name="modify_count_within_broker_cap"
+        ),
         Index(None, "run_id", "submission"),
+        # One live exit-side order per position (ADR-0014, A-ONE-EXIT-ORDER).
+        Index(
+            "uq_orders_one_live_exit_per_position",
+            "position_id",
+            unique=True,
+            postgresql_where=text(
+                "leg IN ('STOP', 'FLATTEN', 'EMERGENCY_EXIT') "
+                "AND submission IN ('PENDING_SUBMIT', 'ACKED', 'UNKNOWN') "
+                "AND (broker_status IS NULL OR broker_status IN ('OPEN', 'TRIGGER_PENDING'))"
+            ),
+        ),
     )
     __mapper_args__ = {"version_id_col": version}  # noqa: RUF012
 
