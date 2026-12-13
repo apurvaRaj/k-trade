@@ -19,7 +19,8 @@ deliberately not here. Ask Raj or read the AWS console.
   token file, owned by uid 10001) and `data/`.
 - systemd (`deploy/systemd/install.sh`): `algot-preopen-nse.timer` runs `deploy/preopen.sh
   --nse` at 08:35 IST; `algot-preopen-kite.path` runs `preopen.sh --kite` when the token file
-  changes. Both are installed and active.
+  changes. Both are installed and active. `algot-backup-db.timer` (new, added by `install.sh`)
+  runs `deploy/backup-db.sh` at 16:00 IST (see "Backups").
 - Convenience wrappers `ktrade-jobs`, `ktrade-login`, `ktrade-keys` in `/usr/local/bin` on the
   server and scripts in `~/backfill` are **not in the repository**. `ktrade-jobs` is
   `sudo ALGOT_HOST_DIR=/srv/algot docker compose run --rm jobs "$@"`, `ktrade-login` is `jobs kite login --env paper
@@ -46,7 +47,7 @@ journal (`journalctl -u algot-preopen-nse`); `compliance-coverage` exits 1 while
 ```bash
 cd ~/k-trade && git pull --ff-only
 # kite.env and kite-api-key.env are root-only (0600) and compose reads them: use sudo with every compose command.
-# If the new version has a migration, dump the database first (no automatic backup exists yet).
+# If the new version has a migration, check that today's backup exists (ls /srv/algot/backups) or run deploy/backup-db.sh first.
 sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml build engine engine-migrate jobs
 sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml run --rm engine-migrate
 sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml up -d engine
@@ -56,13 +57,31 @@ sudo deploy/systemd/install.sh            # re-installs the units
 Do not deploy during market hours. The server was on commit 540df76 (PR #31); `main` was 1c22ddd
 (PRs #30 and #32 not yet deployed, planned after Monday's close). The database is at migration 0005.
 
+## Backups and logs
+
+- **Daily dump:** `deploy/backup-db.sh` runs from `algot-backup-db.timer` at 16:00 IST (after the
+  close, before the 17:00 stop; `Persistent=true` catches up after a boot). It runs `pg_dump
+  --format=custom` inside the postgres container to `/srv/algot/backups/algot-<UTC time>.dump`
+  (0600, with a `.sha256`). It writes a `.partial` file, checks it with `pg_restore --list` and
+  only then renames it. The newest 14 dumps are kept (`ALGOT_BACKUP_KEEP`); rotation runs only
+  after a good dump, so a failing backup never deletes old ones. It uses idle CPU/IO priority,
+  does not block writers and is independent of the engine, so a failure cannot stop trading; it
+  only fails its own unit: `journalctl -u algot-backup-db`. Same for paper and live.
+- Dumps are on the same disk (30 GB) as the database. Copy them off the instance (S3 or similar)
+  before relying on them; that is not set up yet and needs Raj's choice of bucket.
+- **Restore** (to a scratch database first): `sudo docker compose -f deploy/docker-compose.yml
+  exec -T postgres sh -c 'createdb -U algot restore_test && pg_restore -U algot -d restore_test'
+  < /srv/algot/backups/algot-<time>.dump`.
+- **Container logs:** `postgres` and `engine` use Docker's json-file driver with `max-size 50m`
+  and `max-file 3` (about 150 MB each at most). Recreate the containers (`up -d`) for it to apply.
+  The engine's own audit trail is the database, which the dump covers.
+
 ## Limits to know
 
 - NSE: `www.nseindia.com` refuses the VPS (HTTP 403). Do not work around it; the archive host
   `nsearchives.nseindia.com` works and is what the code uses. NSE also refuses after roughly 490
   fast bhavcopy downloads, so load history month by month with pauses.
-- No regular database backup yet (M5). One dump from before migration 0005 sits in `~/backups`.
-  Restore has never been tested.
+- Backups: see "Backups" below. A restore has never been tested on the server; do the drill once.
 - The engine container mounts only `kite/`; with `paper.record_ticks: true` ticks would be
   written inside the container. It is false (Zerodha has not confirmed data storage).
 - Kite's login is manual by design; automating it means storing the password and 2FA.

@@ -1,0 +1,16 @@
+# Daily PostgreSQL dump with rotation (deploy/backup-db.sh).
+# Installed by deploy/systemd/install.sh, which fills in @REPO@ and @HOST_DIR@.
+# Independent of the engine: a failure here only marks this unit failed (journalctl -u algot-backup-db).
+[Unit]
+Description=AlgoT daily database backup
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=ALGOT_HOST_DIR=@HOST_DIR@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/deploy/backup-db.sh
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=30min
