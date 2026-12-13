@@ -72,6 +72,10 @@ is refused. A day that does not fit the frozen times, or has an empty universe, 
 with an alert. A refused login during the session alerts and ends the feed; entries then
 stop on stale data while exits keep running on the clock.
 
+Tick recording is off (`paper.record_ticks: false`). When on it writes gzipped NDJSON to
+`data/ticks/` (the engine mounts `$ALGOT_HOST_DIR/data` read-write), stops with a WARNING alert
+when free disk is under `paper.record_min_free_gb`, and never stops trading (docs/deploy.md).
+
 In Docker the `engine` service gets `ALGOT_KITE_API_KEY` from `$ALGOT_HOST_DIR/kite-api-key.env`
 and reads the token file from the read-only `kite/` mount; the day's data is loaded by
 `deploy/preopen.sh` from systemd before 09:00 (docs/marketdata.md, "Every trading

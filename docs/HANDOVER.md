@@ -46,7 +46,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
 | Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
-| Engine `data/` mount | Compose mounts only `kite/` for the engine | `deploy/docker-compose.yml` | `record_ticks` decision | Add the mount before enabling recording |
+| Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks` still false | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Raj's yes (oms.md point 6); deploy after a market close | Set `record_ticks: true` in `config/base.yaml` only (not paper.yaml or live.yaml, rule 11), deploy, check disk after day 1 |
 | Backups and WAL | No regular backup; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
 | Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
 | M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |

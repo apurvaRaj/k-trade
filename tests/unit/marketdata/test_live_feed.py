@@ -183,3 +183,42 @@ def test_events_without_exchange_time_are_skipped() -> None:
     from algot.broker.kite import parse_tick_frame
 
     assert svc.handle(FeedTicks(at(0, 5), parse_tick_frame(quote_only), quote_only)) == []
+
+
+def test_recorder_compresses_on_close_and_replays_gz(tmp_path: Path) -> None:
+    path = tmp_path / "ticks" / "20261214-paper.ndjson"
+    rec = TickRecorder(path, compress=True)
+    for ev in _session_events():
+        rec.write(ev)
+    rec.close()
+    assert not path.exists()
+    gz = path.with_name(path.name + ".gz")
+    assert gz.exists()
+
+    async def count() -> int:
+        return len([e async for e in RecordedTickFeed(gz).events([738561])])
+
+    assert asyncio.run(count()) == len(_session_events())
+
+
+def test_recorder_stops_when_disk_is_low_and_reports_once(tmp_path: Path) -> None:
+    stops: list[str] = []
+    path = tmp_path / "ticks" / "x.ndjson"
+    rec = TickRecorder(path, min_free_bytes=2**62, check_every=1, on_stop=stops.append)
+    for ev in _session_events():
+        rec.write(ev)  # must not raise
+    assert len(stops) == 1
+    assert rec.stopped_reason is not None
+    assert path.read_text() == ""
+
+
+def test_compress_finished_recordings_skips_today(tmp_path: Path) -> None:
+    from algot.marketdata.live import compress_finished_recordings
+
+    old, today = tmp_path / "20261211-paper.ndjson", tmp_path / "20261214-paper.ndjson"
+    old.write_text('{"k":"connected"}\n')
+    today.write_text("x\n")
+    done = compress_finished_recordings(tmp_path, keep=today)
+    assert done == [tmp_path / "20261211-paper.ndjson.gz"]
+    assert today.exists()
+    assert not old.exists()

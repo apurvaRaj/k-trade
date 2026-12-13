@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import hashlib
 import json
 from collections.abc import AsyncIterator, Sequence
@@ -63,7 +64,11 @@ class RecordedTickFeed:
 
     async def events(self, tokens: Sequence[int]) -> AsyncIterator[FeedEvent]:
         wanted = set(tokens)
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        if self.path.suffix == ".gz":  # compressed by the engine after the session
+            text = gzip.decompress(self.path.read_bytes()).decode("utf-8")
+        else:
+            text = self.path.read_text(encoding="utf-8")
+        for line in text.splitlines():
             if not line.strip():
                 continue
             rec = json.loads(line)

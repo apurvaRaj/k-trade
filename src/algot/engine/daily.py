@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -57,7 +58,12 @@ from algot.engine.session import SessionRefused, TradingSession, plan_session
 from algot.marketdata.bars import Bar as LiveBar
 from algot.marketdata.bars import BarBuilder, BarFlag
 from algot.marketdata.calendar import CalendarError, NseCalendar, SessionDay
-from algot.marketdata.live import LiveBarService, TickRecorder, session_until
+from algot.marketdata.live import (
+    LiveBarService,
+    TickRecorder,
+    compress_finished_recordings,
+    session_until,
+)
 from algot.oms import store
 from algot.oms.manager import InstrumentRef, OrderManager
 from algot.oms.reconcile import reconcile
@@ -285,6 +291,37 @@ class TradingDaemon:
                 body=body,
             )
 
+    def _tick_recorder(self, cfg: Any, day: date) -> TickRecorder | None:
+        """Raw tick recorder, or None when off or the disk is already low. Never raises."""
+        if not cfg.paper.record_ticks:
+            return None
+        min_free = int(cfg.paper.record_min_free_gb * 2**30)
+
+        def stopped(reason: str) -> None:
+            self._alert(
+                "tick_recording_stopped",
+                {"reason": reason},
+                "WARNING",
+                f"Tick recording stopped ({reason}). Trading continues. Free disk space.",
+            )
+
+        try:
+            data_dir = Path(cfg.market_data.data_dir)
+            if not data_dir.is_absolute():
+                data_dir = REPO_ROOT / data_dir
+            ticks_dir = data_dir / "ticks"
+            ticks_dir.mkdir(parents=True, exist_ok=True)
+            today = ticks_dir / f"{day:%Y%m%d}-{self.mode}.ndjson"
+            compress_finished_recordings(ticks_dir, keep=today)
+            free = shutil.disk_usage(ticks_dir).free
+            if free < min_free:
+                stopped(f"not started: free disk {free // 2**20} MB is under the minimum")
+                return None
+            return TickRecorder(today, min_free_bytes=min_free, compress=True, on_stop=stopped)
+        except OSError as exc:
+            stopped(f"not started: {exc}")
+            return None
+
     def _calendar(self) -> NseCalendar:
         if self.calendar is None:
             self.calendar = NseCalendar.load()
@@ -431,12 +468,7 @@ class TradingDaemon:
             now=self.clock.now,
         )
         delay = timedelta(seconds=cfg.market_data.bar_close_delay_seconds)
-        recorder = None
-        if cfg.paper.record_ticks:
-            data_dir = Path(cfg.market_data.data_dir)
-            if not data_dir.is_absolute():
-                data_dir = REPO_ROOT / data_dir
-            recorder = TickRecorder(data_dir / "ticks" / f"{day:%Y%m%d}-{self.mode}.ndjson")
+        recorder = self._tick_recorder(cfg, day)
         bars = LiveBarService(
             BarBuilder(plan.open_at, plan.close_at, close_delay=delay),
             self.db,
