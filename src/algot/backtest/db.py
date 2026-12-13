@@ -8,8 +8,9 @@
   price-band lists from the compliance tables (``algot data compliance-*``). A date without a
   complete list, or a covered band list without the instrument, gives None: the universe then
   excludes the instrument-day (fail closed, ADR-0019).
-- F&O membership on day D: point-in-time (D's own list) by default, as research has used.
-  The trading engine, paper and live alike, passes ``fo_membership_from_previous_session``:
+- F&O membership on day D: D's own list by default (kept for tests and the M2 reports).
+  The trading engine, paper and live alike, and research backtests (spec v1.2 section 14)
+  pass ``fo_membership_from_previous_session``:
   D's bhavcopy exists only after D's close, so D uses the previous session's list (docs/oms.md
   item 17, approved by Raj on 13 Dec 2026).
 - The data hash covers the candles and the checksums of the compliance files in range.

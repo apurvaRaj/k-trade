@@ -19,7 +19,8 @@ order**. The next real step is the research gate on real data; the next build st
 | Milestone | Status | Where |
 |---|---|---|
 | M0 Research spec v1.0 | Frozen, signed off by Raj 7 Dec 2026 (PRs #1, #3) | [research/m0-research-spec.md](research/m0-research-spec.md) |
-| M0 Research spec v1.1 | Frozen, approved by Raj 13 Dec 2026 (closing-auction session, option A); code follows it | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
+| M0 Research spec v1.1 | Approved by Raj 13 Dec 2026 (closing-auction session, option A); superseded by v1.2 | [research/m0-research-spec-v1.1.md](research/m0-research-spec-v1.1.md) |
+| M0 Research spec v1.2 | Frozen, approved by Raj 13 Dec 2026 (previous session's F&O list); code follows it | [research/m0-research-spec-v1.2.md](research/m0-research-spec-v1.2.md) |
 | M1 Foundation | Merged 7 Dec (PR #2); CI green | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Merged 7 Dec (PR #4) + review answers 10 Dec (PR #5). Real-data gate waits for Kite keys | [marketdata.md](marketdata.md) |
 | M3 Research backtests | Engine merged 11 Dec (PR #6), tested on synthetic data only | [backtest.md](backtest.md) |

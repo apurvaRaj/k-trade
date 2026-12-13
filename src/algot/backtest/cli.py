@@ -84,7 +84,8 @@ def _dataset(args: argparse.Namespace, settings: Settings, start: date, end: dat
     from algot.persistence.db import create_db_engine
 
     engine = create_db_engine(settings.require_database_url())
-    return DbDataset(engine, start, end)
+    # Spec v1.2 section 14: D uses the previous session's F&O list, as the engine does.
+    return DbDataset(engine, start, end, fo_membership_from_previous_session=True)
 
 
 def _out_dir(args: argparse.Namespace, settings: Settings, name: str) -> Path:
