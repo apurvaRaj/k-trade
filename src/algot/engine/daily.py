@@ -401,6 +401,11 @@ class TradingDaemon:
             now=self.clock.now,
             slippage_ticks=cfg.paper.slippage_ticks,
             volume_cap_pct=cfg.paper.volume_cap_pct,
+            bands={
+                t: (Decimal(str(m.ctx.band_low)), Decimal(str(m.ctx.band_high)))
+                for t, m in universe.members.items()
+            },
+            margin_capital=cfg.capital.capital_inr * cfg.capital.leverage,
         )
         if state == "resumed":
             with self.db.begin() as conn:

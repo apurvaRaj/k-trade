@@ -14,6 +14,12 @@ Fill rules (pessimistic, in the spirit of the M3 SimBroker, spec section 8.2):
   ``slippage_ticks``; it fills only if that price is at or under its limit. Sells mirror it.
 - An SL order triggers when the last price reaches its trigger (sell stops at or below,
   buy stops at or above), then works as a limit order at its limit price.
+- Exchange rules, the same as live (oms.md D3, D4): an order priced outside the day's price
+  band is rejected, and no order fills while the last price sits on a band limit (a locked
+  circuit, as SimBroker's ``locked``). An order that would raise the position's notional
+  beyond the 1x capital is rejected like Kite's "Insufficient funds"; orders that reduce a
+  position need no margin. Rejections go through the OMS reject path and are recorded there
+  (``PLACE_REJECTED`` event with the message).
 - More than 25 modifications of one order are refused, as Kite does (ADR-0022).
 """
 
@@ -60,11 +66,15 @@ class PaperBroker:
         now: Callable[[], datetime],
         slippage_ticks: int = 1,
         volume_cap_pct: Decimal = Decimal("10"),
+        bands: Mapping[int, tuple[Decimal, Decimal]] | None = None,
+        margin_capital: Decimal | None = None,
     ) -> None:
         self._ticks = dict(tick_sizes)
         self._now = now
         self._slip = slippage_ticks
         self._cap = float(volume_cap_pct) / 100
+        self._bands = dict(bands) if bands is not None else {}
+        self._margin = margin_capital  # capital x leverage (1x); None: no margin check
         self._orders: dict[str, _Working] = {}
         self._trades: list[BrokerTrade] = []
         self._last_volume: dict[int, int] = {}
@@ -81,6 +91,8 @@ class PaperBroker:
             raise BrokerRejected(f"unknown instrument {req.instrument_token}")
         if any(w.order.tag == req.tag for w in self._orders.values()):
             raise BrokerRejected(f"tag {req.tag} already used today")
+        self._check_band(req.instrument_token, req.limit_price, req.trigger_price)
+        self._check_margin(req)
         self._order_seq += 1
         oid = f"P{self._session}{self._order_seq:08d}"
         self._orders[oid] = _Working(
@@ -112,6 +124,21 @@ class PaperBroker:
         qty = o.qty if req.qty is None else req.qty
         if qty <= o.filled_qty:
             raise BrokerRejected("quantity must exceed the filled quantity")
+        self._check_band(o.instrument_token, req.limit_price, req.trigger_price)
+        self._check_margin(
+            OrderRequest(
+                tag=o.tag,
+                exchange="NSE",
+                tradingsymbol="",
+                instrument_token=o.instrument_token,
+                transaction_type=o.transaction_type,
+                order_type=req.order_type,
+                qty=qty - o.filled_qty,
+                limit_price=req.limit_price,
+                trigger_price=req.trigger_price,
+            ),
+            exclude=broker_order_id,
+        )
         triggered = req.order_type == "LIMIT" or (w.triggered and o.order_type == "SL")
         w.order = replace(
             o,
@@ -142,6 +169,64 @@ class PaperBroker:
             signed = t.qty if t.transaction_type == "BUY" else -t.qty
             net[t.instrument_token] = net.get(t.instrument_token, 0) + signed
         return {k: v for k, v in net.items() if v != 0}
+
+    def _check_band(self, token: int, limit_price: Decimal, trigger_price: Decimal | None) -> None:
+        band = self._bands.get(token)
+        if band is None:
+            return
+        low, high = band
+        for price in (limit_price, trigger_price):
+            if price is not None and not low <= price <= high:
+                raise BrokerRejected(f"price {price} is outside the circuit limits {low} to {high}")
+
+    def _net_and_cost(self) -> dict[int, tuple[int, Decimal]]:
+        """Net quantity and open notional per instrument, from trades (average entry price)."""
+        qty: dict[int, int] = {}
+        side_qty: dict[tuple[int, str], int] = {}
+        side_cost: dict[tuple[int, str], Decimal] = {}
+        for t in self._trades:
+            sign = t.qty if t.transaction_type == "BUY" else -t.qty
+            qty[t.instrument_token] = qty.get(t.instrument_token, 0) + sign
+            k = (t.instrument_token, t.transaction_type)
+            side_qty[k] = side_qty.get(k, 0) + t.qty
+            side_cost[k] = side_cost.get(k, Decimal(0)) + t.price * t.qty
+        out: dict[int, tuple[int, Decimal]] = {}
+        for tok, net in qty.items():
+            k = (tok, "BUY" if net > 0 else "SELL")
+            avg = side_cost[k] / side_qty[k] if net != 0 else Decimal(0)
+            out[tok] = (net, avg * abs(net))
+        return out
+
+    def _check_margin(self, req: OrderRequest, *, exclude: str | None = None) -> None:
+        """1x margin: the open notional plus working entries plus this order must fit."""
+        if self._margin is None:
+            return
+        net = self._net_and_cost()
+        used = sum((n for _, n in net.values()), Decimal(0))
+        for oid, w in self._orders.items():
+            o = w.order
+            if oid == exclude or o.status in TERMINAL_STATUSES:
+                continue
+            used += (
+                self._increase(net, o.instrument_token, o.transaction_type, o.qty - o.filled_qty)
+                * o.limit_price
+            )
+        need = (
+            self._increase(net, req.instrument_token, req.transaction_type, req.qty)
+            * req.limit_price
+        )
+        if need > 0 and used + need > self._margin:
+            raise BrokerRejected(
+                f"Insufficient funds. Required margin is {need:.2f} but available margin is "
+                f"{max(self._margin - used, Decimal(0)):.2f}"
+            )
+
+    @staticmethod
+    def _increase(net: Mapping[int, tuple[int, Decimal]], token: int, side: str, qty: int) -> int:
+        """Shares by which an order would raise the position's absolute size."""
+        cur = net.get(token, (0, Decimal(0)))[0]
+        new = cur + (qty if side == "BUY" else -qty)
+        return max(0, abs(new) - abs(cur))
 
     def _working(self, broker_order_id: str) -> _Working:
         w = self._orders.get(broker_order_id)
@@ -214,17 +299,22 @@ class PaperBroker:
             else:
                 return None
         w.capacity += traded * self._cap
+        band = self._bands.get(o.instrument_token)
+        if band is not None:
+            half = self._ticks[o.instrument_token] / 2
+            if ltp >= band[1] - half or ltp <= band[0] + half:
+                return None  # locked at a circuit limit: no fills (spec 8.2)
         tick_size = self._ticks[o.instrument_token]
         slip = tick_size * self._slip
         if buy:
             price = tick.best_ask if tick.best_ask is not None else ltp + slip
             price = _round(price, tick_size, up=True)
-            if price > o.limit_price:
+            if price > o.limit_price or (band is not None and price > band[1]):
                 return None
         else:
             price = tick.best_bid if tick.best_bid is not None else ltp - slip
             price = _round(price, tick_size, up=False)
-            if price < o.limit_price or price <= 0:
+            if price < o.limit_price or price <= 0 or (band is not None and price < band[0]):
                 return None
         qty = min(o.qty - o.filled_qty, math.floor(w.capacity))
         if qty <= 0:
