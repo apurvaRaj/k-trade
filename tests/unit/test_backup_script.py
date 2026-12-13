@@ -64,6 +64,18 @@ def test_failed_dump_deletes_nothing(tmp_path: Path) -> None:
     assert not list(backups.glob("*.partial"))
 
 
+def test_low_disk_refuses_and_deletes_nothing(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    old = backups / "algot-20260101T000000Z.dump"
+    old.write_text("x")
+    res = _run(tmp_path, ALGOT_BACKUP_MIN_FREE_GB="99999999")
+    assert res.returncode == 1
+    assert "not starting" in res.stderr
+    assert old.exists()
+    assert len(list(backups.glob("algot-*.dump"))) == 1
+
+
 def test_compose_rotates_container_logs() -> None:
     services = yaml.safe_load((ROOT / "deploy" / "docker-compose.yml").read_text())["services"]
     for name in ("postgres", "engine"):

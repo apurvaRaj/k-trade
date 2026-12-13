@@ -11,6 +11,5 @@ Type=oneshot
 Environment=ALGOT_HOST_DIR=@HOST_DIR@
 WorkingDirectory=@REPO@
 ExecStart=@REPO@/deploy/backup-db.sh
-Nice=19
-IOSchedulingClass=idle
+# nice/ionice are applied to pg_dump inside the container (they would only affect the docker client here).
 TimeoutStartSec=30min

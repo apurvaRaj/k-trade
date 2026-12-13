@@ -59,21 +59,22 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
 
 ## Backups and logs
 
-- **Daily dump:** `deploy/backup-db.sh` runs from `algot-backup-db.timer` at 16:00 IST (after the
+- **Daily dump:** `deploy/backup-db.sh` runs from `algot-backup-db.timer` at 16:00 IST, Monday to Friday (after the
   close, before the 17:00 stop; `Persistent=true` catches up after a boot). It runs `pg_dump
   --format=custom` inside the postgres container to `/srv/algot/backups/algot-<UTC time>.dump`
   (0600, with a `.sha256`). It writes a `.partial` file, checks it with `pg_restore --list` and
-  only then renames it. The newest 14 dumps are kept (`ALGOT_BACKUP_KEEP`); rotation runs only
-  after a good dump, so a failing backup never deletes old ones. It uses idle CPU/IO priority,
+  only then renames it. The newest 3 dumps are kept (`ALGOT_BACKUP_KEEP`); rotation runs only
+  after a good dump, so a failing backup never deletes old ones. `pg_dump` runs under `nice 19 ionice -c3` inside the container, and it refuses to start with under 3 GB free (`ALGOT_BACKUP_MIN_FREE_GB`), deleting nothing. It
   does not block writers and is independent of the engine, so a failure cannot stop trading; it
   only fails its own unit: `journalctl -u algot-backup-db`. Same for paper and live.
+- Measured 13 Dec 2026: database 14 GB, one dump 406 MB, disk 29 GB with 8 GB free. A **restore test needs about 14 GB** and cannot run on this disk; do it on another machine or a bigger volume.
 - Dumps are on the same disk (30 GB) as the database. Copy them off the instance (S3 or similar)
   before relying on them; that is not set up yet and needs Raj's choice of bucket.
 - **Restore** (to a scratch database first): `sudo docker compose -f deploy/docker-compose.yml
   exec -T postgres sh -c 'createdb -U algot restore_test && pg_restore -U algot -d restore_test'
   < /srv/algot/backups/algot-<time>.dump`.
 - **Container logs:** `postgres` and `engine` use Docker's json-file driver with `max-size 50m`
-  and `max-file 3` (about 150 MB each at most). Recreate the containers (`up -d`) for it to apply.
+  and `max-file 3` (about 150 MB each at most). Recreating the containers (`up -d`) applies it and **drops the old container's log**: before the first `up -d` after this change run `sudo docker logs algot-engine-1 > /srv/algot/engine-before-rotation.log 2>&1` (same for `algot-postgres-1`).
   The engine's own audit trail is the database, which the dump covers.
 
 ## Limits to know

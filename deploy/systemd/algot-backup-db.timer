@@ -1,9 +1,9 @@
 [Unit]
-Description=AlgoT daily database backup at 16:00 IST
+Description=AlgoT daily database backup at 16:00 IST, Monday to Friday
 
 [Timer]
 # After the 15:30 close and the engine's end-of-day work, before the 17:00 instance stop.
-OnCalendar=*-*-* 16:00:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 16:00:00 Asia/Kolkata
 # Catch up after boot if the instance was off at 16:00.
 Persistent=true
 
