@@ -1,0 +1,70 @@
+"""The compose engine service is wired for the scheduled paper engine (ADR-0023).
+
+The container test (deploy/test-engine-kite.sh, CI image job) proves the same at run time.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from algot.settings import PaperBrokerConfig
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSE = ROOT / "deploy" / "docker-compose.yml"
+CONTAINER_ROOT = Path("/app")  # WORKDIR in deploy/Dockerfile; REPO_ROOT inside the image
+
+
+def _services() -> dict[str, Any]:
+    data = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))
+    services: dict[str, Any] = data["services"]
+    return services
+
+
+def _env_files(service: dict[str, Any]) -> list[str]:
+    out = []
+    for entry in service.get("env_file", []):
+        out.append(entry["path"] if isinstance(entry, dict) else entry)
+    return out
+
+
+def test_engine_gets_the_api_key_file_but_not_the_secret_file() -> None:
+    engine = _services()["engine"]
+    files = _env_files(engine)
+    assert files == ["${ALGOT_HOST_DIR:-../var}/kite-api-key.env"]
+    assert not any(f.endswith("/kite.env") for f in files)  # kite.env holds the API secret
+    assert "ALGOT_KITE_API_SECRET" not in engine.get("environment", {})
+
+
+def test_engine_mounts_kite_folder_read_only_where_the_token_file_is_read() -> None:
+    engine = _services()["engine"]
+    mounts = [v for v in engine.get("volumes", []) if "/app/var/kite" in v]
+    assert mounts == ["${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro"]
+    token_file = CONTAINER_ROOT / PaperBrokerConfig().kite_session_file
+    assert token_file.parent == Path("/app/var/kite")
+
+
+def test_jobs_service_shares_the_same_kite_folder() -> None:
+    jobs = _services()["jobs"]
+    assert "${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite" in jobs["volumes"]
+
+
+SYSTEMD = ROOT / "deploy" / "systemd"
+
+
+def _unit(name: str) -> str:
+    return (SYSTEMD / name).read_text(encoding="utf-8")
+
+
+def test_preopen_timer_runs_the_nse_part_at_0835_ist() -> None:
+    assert "OnCalendar=*-*-* 08:35:00 Asia/Kolkata" in _unit("algot-preopen-nse.timer")
+    assert "ExecStart=@REPO@/deploy/preopen.sh --nse" in _unit("algot-preopen-nse.service")
+
+
+def test_kite_part_watches_the_token_file_the_engine_reads() -> None:
+    # Host side of the kite/ mount plus the file name of paper.kite_session_file.
+    name = Path(PaperBrokerConfig().kite_session_file).name
+    assert f"PathChanged=@HOST_DIR@/kite/{name}" in _unit("algot-preopen-kite.path")
+    assert "ExecStart=@REPO@/deploy/preopen.sh --kite" in _unit("algot-preopen-kite.service")

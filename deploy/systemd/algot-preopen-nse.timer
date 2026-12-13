@@ -1,0 +1,11 @@
+# 08:35 IST every day; preopen.sh exits at once on days the NSE calendar marks closed.
+[Unit]
+Description=AlgoT pre-open NSE data at 08:35 IST
+
+[Timer]
+OnCalendar=*-*-* 08:35:00 Asia/Kolkata
+# Run at boot if the server was off at 08:35 (it normally starts at 08:30).
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -134,13 +134,14 @@ disk; run it again later to resume, since files on disk are skipped.
 
 `deploy/docker-compose.yml` has a one-off `jobs` service (profile `jobs`, so `up` never starts
 it). It runs the same `algot` commands as above inside the image, as user `algot` (uid 10001).
-It reads three host paths under `ALGOT_HOST_DIR` (default: the repo's git-ignored `var/`; on
+It reads these host paths under `ALGOT_HOST_DIR` (default: the repo's git-ignored `var/`; on
 the server, a folder outside the checkout such as `/srv/algot`):
 
 | Host path | In the container | Content |
 |---|---|---|
 | `kite.env` | not mounted; compose reads it | `ALGOT_KITE_API_KEY=` and `ALGOT_KITE_API_SECRET=`. Owner-only (0600). Never in git or chat. |
-| `kite/kite-token.env` | `/app/var/kite/kite-token.env` | the day's `ALGOT_KITE_ACCESS_TOKEN`, written by `kite login` |
+| `kite-api-key.env` | not mounted; compose reads it for the `engine` service only | `ALGOT_KITE_API_KEY=` only (the tick feed needs it; the engine never gets the API secret). Owner-only (0600). |
+| `kite/kite-token.env` | `/app/var/kite/kite-token.env` (read-only in `engine`) | the day's `ALGOT_KITE_ACCESS_TOKEN`, written by `kite login`; the engine re-reads it each morning (`paper.kite_session_file`) |
 | `data/` | `/app/var/data` | tick recordings, NSE downloads, reports (`market_data.data_dir`) |
 
 One-time setup on the host (the folders must belong to uid 10001, or the jobs cannot write):
@@ -152,7 +153,12 @@ sudo install -d -o 10001 -g 10001 -m 0750 "$ALGOT_HOST_DIR/data"
 sudo install -d -o 10001 -g 10001 -m 0700 "$ALGOT_HOST_DIR/kite"
 sudo install -m 0600 /dev/null "$ALGOT_HOST_DIR/kite.env"
 sudoedit "$ALGOT_HOST_DIR/kite.env"     # type the two ALGOT_KITE_* lines yourself
+sudo sh -c 'umask 077; grep "^ALGOT_KITE_API_KEY=" "$0/kite.env" > "$0/kite-api-key.env"' "$ALGOT_HOST_DIR"
 ```
+
+The engine service refuses to start without `kite-api-key.env`. Running `deploy/test-engine-kite.sh`
+(also in CI) checks with dummy values that the engine container sees the key and the token
+file, not the API secret, and cannot write `kite/`.
 
 Every day, then the jobs (compose reads `kite-token.env` at the start of each `run`, so a new
 login takes effect on the next command):
@@ -166,6 +172,35 @@ algot-jobs data backfill --env paper --from 2026-11-01 --to 2026-12-04 --symbols
 algot-jobs data record --env paper --symbols RELIANCE,INFY,...      # in market hours, until the close
 algot-jobs data eod --env paper --date 2026-12-08 --symbols RELIANCE,INFY,...
 ```
+
+### Every trading morning (paper engine)
+
+The server starts at 08:30 IST; the engine builds the day's universe at 09:00 and fails closed
+on anything missing. The data is loaded by `deploy/preopen.sh`, run by systemd; the Kite login
+stays manual:
+
+| When | What | Unit |
+|---|---|---|
+| 08:35 IST (or at boot, if later) | `preopen.sh --nse`: calendar, ban list for D, price bands dated P (they apply to D), today's ASM/GSM, F&O membership from P's bhavcopy, coverage report | `algot-preopen-nse.timer` |
+| after 08:30, by hand | `algot-jobs kite login --env paper --token-file /app/var/kite/kite-token.env` | |
+| as soon as the token file changes | `preopen.sh --kite`: Kite instrument master, P's 1-minute candles for all F&O members, coverage report | `algot-preopen-kite.path` |
+| 09:00 IST | the engine reads the token file itself (no restart) and builds the universe | engine |
+
+D is today and P the previous session from the image's NSE calendar; on a closed day the
+script does nothing. Every step is safe to re-run. The Kite part takes a few minutes (mostly
+the backfill of P for ~200 stocks), so log in by about 08:50.
+
+Install once on the server (root), after the host folders above exist:
+
+```bash
+sudo deploy/systemd/install.sh /path/to/k-trade /srv/algot   # fills in paths, enables both
+systemctl list-timers algot-preopen-nse.timer
+journalctl -u algot-preopen-nse -u algot-preopen-kite --since today   # what ran, what failed
+```
+
+A failed step marks its unit failed (exit 1) and the other steps still run. By hand, the same
+script runs everything at once: `deploy/preopen.sh [--all|--nse|--kite] [YYYY-MM-DD]`; without a
+login from today the Kite part stops with exit 2.
 
 Input files (`--csv`, `--bhav-dir`, `--replay`) must be inside the data folder: copy them to
 `$ALGOT_HOST_DIR/data/inbox/` and pass `/app/var/data/inbox/<file>`. Output paths printed by

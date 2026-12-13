@@ -72,6 +72,11 @@ is refused. A day that does not fit the frozen times, or has an empty universe, 
 with an alert. A refused login during the session alerts and ends the feed; entries then
 stop on stale data while exits keep running on the clock.
 
+In Docker the `engine` service gets `ALGOT_KITE_API_KEY` from `$ALGOT_HOST_DIR/kite-api-key.env`
+and reads the token file from the read-only `kite/` mount; the day's data is loaded by
+`deploy/preopen.sh` from systemd before 09:00 (docs/marketdata.md, "Every trading
+morning").
+
 ### Operator commands
 
 ```bash
@@ -200,3 +205,16 @@ M4c (this PR):
     at 50x), NFR-09 (correlation id bar to fill), A-ONE-EXIT-ORDER (stop fills during a target
     modify), A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT (REVERSED handling and incident
     closure). `Current milestone` in the traceability matrix stays at M1.
+17. **F&O membership on the live day.** Membership comes from F&O bhavcopies, and day D's
+    bhavcopy exists only after D's close. In the morning the newest period ends at P (the
+    previous session), so `DbDataset.evidence` gives `fo_member = False` for D and the
+    acceptance universe drops every stock: the engine would refuse every day as "empty
+    universe". **Approved by Raj on 13 Dec 2026:** membership on D is the previous session's
+    NSE list, the same rule for paper and live. Not implemented in this PR (it changes the
+    universe code and needs its spec/ADR note); until it lands, the engine still refuses days.
+18. **Pre-open data runs from systemd** (`deploy/systemd/`): the NSE part at 08:35 IST, the
+    Kite part when the token file changes. Two things to know: (a) a failed step shows only
+    in the journal and as a failed unit, not as a Telegram alert; (b) if the login comes
+    after 09:00, the engine (which checks for a token every minute) can build the universe
+    while the Kite part is still loading P's candles, so that day starts on incomplete data.
+    Either could be closed later by having the engine wait for a "pre-open done" marker.

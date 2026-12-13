@@ -1,0 +1,11 @@
+# Starts algot-preopen-kite.service when `kite login` writes the day's token file. The login
+# itself stays manual (ADR-0020); this only reacts to it.
+[Unit]
+Description=AlgoT: watch for a new Kite token file
+
+[Path]
+PathChanged=@HOST_DIR@/kite/kite-token.env
+Unit=algot-preopen-kite.service
+
+[Install]
+WantedBy=paths.target

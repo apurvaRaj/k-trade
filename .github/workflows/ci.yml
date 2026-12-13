@@ -87,3 +87,5 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build engine image
         run: docker build -f deploy/Dockerfile -t algot:${{ github.sha }} .
+      - name: Engine container sees the Kite key and token file
+        run: deploy/test-engine-kite.sh
