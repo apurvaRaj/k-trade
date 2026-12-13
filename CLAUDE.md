@@ -37,6 +37,14 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
    spec v1.1 (or later) and re-runs affected backtests. The holdout is spent once per
    strategy family and can never be re-tested on that period.
 10. **Secrets never in code, git, logs or chat.** See "Secrets" below.
+11. **Paper is live with simulated order placement** (Raj's requirement, ADR-0008). Paper and
+    live run the same universe (including the F&O list rule), compliance, strategy, sizing,
+    risk, session timing, exit, breaker, kill-switch, alert, reconciliation and daily-routine
+    code with the same config. Only the order broker differs, chosen in one place
+    (`TradingDaemon._check_order_broker` in `engine/daily.py`). No paper-only shortcut, no
+    mode branch elsewhere, no key in `config/paper.yaml` or `config/live.yaml`;
+    `tests/unit/test_paper_live_parity.py` enforces this. Remaining differences are listed in
+    [docs/oms.md](docs/oms.md), "Paper and live parity".
 
 ## Source of truth, in order of precedence
 
@@ -132,7 +140,7 @@ ALGOT_TEST_DATABASE_URL=postgresql://algot:algot@localhost:5432/algot_test \
 ## Conventions
 
 - Determinism: strategies and risk are pure; the clock is injected; same code path for
-  backtest, paper and live (ADR-0008).
+  backtest, paper and live (ADR-0008, hard rule 11).
 - Money and order prices are tick-exact (integer paise for rounding); floats are allowed in
   the decision path (ADR-0018).
 - Database rules the code relies on are enforced in PostgreSQL (constraints, triggers,

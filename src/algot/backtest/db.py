@@ -4,10 +4,14 @@
 - Bars: ``kite_hist`` 1-minute candles, adjusted on read for corporate actions after their
   download date (ADR-0016). Daily bars are aggregated from the same minute bars.
 - Evidence: F&O membership by token (ADR-0017), Nifty 500 from ``index_membership``,
-  circuit locks from ``market_halts``, and the F&O ban, ASM/GSM and price-band lists from the
-  compliance tables (``algot data compliance-*``). A date without a complete list, or a
-  covered band list without the instrument, gives None: the universe then excludes the
-  instrument-day (fail closed, ADR-0019).
+  circuit locks from ``market_halts``, and the F&O ban, ASM/GSM and
+  price-band lists from the compliance tables (``algot data compliance-*``). A date without a
+  complete list, or a covered band list without the instrument, gives None: the universe then
+  excludes the instrument-day (fail closed, ADR-0019).
+- F&O membership on day D: point-in-time (D's own list) by default, as research has used.
+  The trading engine, paper and live alike, passes ``fo_membership_from_previous_session``:
+  D's bhavcopy exists only after D's close, so D uses the previous session's list (docs/oms.md
+  item 17, approved by Raj on 13 Dec 2026).
 - The data hash covers the candles and the checksums of the compliance files in range.
 """
 
@@ -61,8 +65,10 @@ class DbDataset:
         *,
         tokens: Iterable[int] | None = None,
         index_token: int = NIFTY_50_TOKEN,
+        fo_membership_from_previous_session: bool = False,
     ) -> None:
         self.engine = engine
+        self.fo_from_previous = fo_membership_from_previous_session
         self.index_token = index_token
         self.name = f"kite_hist {start}..{end}"
         self._hash: str | None = None
@@ -163,7 +169,7 @@ class DbDataset:
         comp = self._compliance
         band = comp.band(meta.symbol, day) if meta is not None else None
         return DayEvidence(
-            fo_member=None if fo is None else _covers(fo, day),
+            fo_member=self._fo_member(fo, day, prev),
             nifty500=_covers(self._n500.get(token, []), day),
             locked_prev_close=locked,
             fo_ban=comp.banned(meta.symbol, day) if meta is not None else None,
@@ -192,6 +198,15 @@ class DbDataset:
         return self._hash
 
     # ---------------------------------------------------------------- loading
+
+    def _fo_member(self, fo: Periods | None, day: date, prev: date | None) -> bool | None:
+        if fo is None:
+            return None
+        if not self.fo_from_previous:
+            return _covers(fo, day)
+        # docs/oms.md item 17: the list known before 09:15 is the previous session's. No
+        # previous session in range: no evidence (fail closed, ADR-0019).
+        return None if prev is None else _covers(fo, prev)
 
     def _prev_session(self, day: date) -> date | None:
         i = self._calendar.index(day) if day in self._calendar else -1
