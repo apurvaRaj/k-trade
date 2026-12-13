@@ -167,6 +167,7 @@ def test_db_dataset_reads_adjusted_bars_and_evidence(db: Engine) -> None:
     assert ds.daily(B)[0].close == pytest.approx(500.5)
     assert ds.evidence(A, DAYS[4]).fo_member is True
     assert ds.evidence(B, DAYS[4]).fo_member is False  # member only from 10 March
+    assert ds.evidence(B, DAYS[6]).fo_member is True  # research: point-in-time, 10 March
     assert ds.evidence(B, DAYS[-1]).locked_prev_close is True
     assert ds.evidence(A, DAYS[-1]).locked_prev_close is None
     assert ds.evidence(A, DAYS[4]).nifty500 is True
@@ -195,6 +196,35 @@ def test_db_dataset_reads_adjusted_bars_and_evidence(db: Engine) -> None:
 
 
 @pytest.mark.req("FR-18", "A-STATISTICS")
+def test_engine_fo_membership_is_the_previous_sessions(db: Engine) -> None:
+    """docs/oms.md item 17 (approved): on day D the engine, paper and live alike, uses the
+    previous session's F&O list, the newest one known before 09:15."""
+    ds = DbDataset(db, DAYS[3], DAYS[-1], fo_membership_from_previous_session=True)
+    assert ds.evidence(B, DAYS[6]).fo_member is False  # joins 10 March; 9 March decides
+    assert ds.evidence(B, DAYS[7]).fo_member is True  # 11 March: 10 March's list
+    assert ds.evidence(A, DAYS[0]).fo_member is None  # no previous session: fail closed
+    assert ds.evidence(999, DAYS[4]).fo_member is None
+
+
+def test_engine_universe_uses_the_previous_session_rule(
+    db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from algot.backtest import db as db_module
+    from algot.engine.daily import db_universe
+
+    seen: list[bool] = []
+    real = db_module.DbDataset
+
+    class Spy(real):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            seen.append(bool(kwargs.get("fo_membership_from_previous_session")))
+            super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(db_module, "DbDataset", Spy)
+    db_universe(db, DAYS[7])
+    assert seen == [True]
+
+
 def test_holdout_is_spent_once_per_family(db: Engine) -> None:
     with db.begin() as conn:
         cv = store.config_version(conn, "h1", "{}")

@@ -1,10 +1,11 @@
 """Engine process: boot, take the single-engine lock, verify the schema, run until stopped,
 shut down cleanly.
 
-Start-up order matters: a new instance does nothing until it holds the lock. In paper mode
-(M4c) the engine then runs the scheduled daily paper session (``engine.daily``), whose own
-start-up reconciliation comes before any entry, and the alert sender runs beside it. Live
-mode trades nothing before M6: there is no Kite order adapter (ADR-0021).
+Start-up order matters: a new instance does nothing until it holds the lock. The engine then
+runs the scheduled daily session (``engine.daily``), whose own start-up reconciliation comes
+before any entry, and the alert sender runs beside it. Paper and live run the same service
+(ADR-0008); live refuses each day at the order-broker step and trades nothing before M6:
+there is no Kite order adapter (ADR-0021).
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ class ExitCode(IntEnum):
 
 
 class Service(Protocol):
-    """A long-running part of the engine (the paper session scheduler)."""
+    """A long-running part of the engine (the daily session scheduler)."""
 
     async def run(self, stop: asyncio.Event) -> None: ...
 
@@ -184,10 +185,10 @@ class EngineApp:
             log.info("engine stopped")
 
 
-def _paper_service(app: EngineApp) -> Service:
-    from algot.engine.daily import PaperDaemon
+def _trading_service(app: EngineApp) -> Service:
+    from algot.engine.daily import TradingDaemon
 
-    return PaperDaemon(app.settings, app.db_engine, clock=app.clock, gate=app.before_order_call)
+    return TradingDaemon(app.settings, app.db_engine, clock=app.clock, gate=app.before_order_call)
 
 
 def build_engine_app(settings: Settings) -> EngineApp:
@@ -205,14 +206,15 @@ def build_engine_app(settings: Settings) -> EngineApp:
         backoff_seconds=alerts.backoff_seconds,
         max_backoff_seconds=alerts.max_backoff_seconds,
     )
-    if settings.config.environment != "paper":
-        log.warning("no trading service in %s mode before M6", settings.config.environment)
+    trading = settings.config.environment in ("paper", "live")
+    if not trading:
+        log.warning("no trading service in %s mode", settings.config.environment)
     return EngineApp(
         settings,
         lock=EngineLock(libpq_url(url)),
         db_engine=db_engine,
         clock=clock,
-        service_factory=_paper_service if settings.config.environment == "paper" else None,
+        service_factory=_trading_service if trading else None,
         alert_sender=sender,
     )
 

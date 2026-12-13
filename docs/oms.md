@@ -150,6 +150,60 @@ ceiling 9) and 180 a minute, 8 reads a second.
 - The venture-stop latch is an append-only `events` row (`VENTURE_STOP_LATCHED`), scoped by
   mode, so it survives restarts and the engine cannot clear it.
 - Paper and live P&L are kept apart (`total_net_pnl` by run mode; `daily_ledger` by mode).
+- Paper and live run the same code and config; only the order broker differs (see "Paper and
+  live parity").
+
+## Paper and live parity
+
+Raj's rule (13 Dec 2026, ADR-0008, CLAUDE.md hard rule 11): paper trading is live trading with
+simulated order placement. `algot engine --env paper` and `--env live` run the same
+`TradingDaemon`: calendar and session plan, Kite login check, universe and compliance
+evidence, strategies, sizing, pre-trade risk, OMS, exits and the exit ladder, breakers, kill
+switch and operator commands, alerts, reconciliation and the day-end routine. The mode only
+labels runs (`<mode> session YYYY-MM-DD`), events, the ledger and the venture latch, and picks
+the order broker in `TradingDaemon._check_order_broker`. Live has no order broker before M6,
+so a live day is refused there with an alert before a run is created; nothing else differs.
+`config/paper.yaml` and `config/live.yaml` stay empty. `tests/unit/test_paper_live_parity.py`
+fails CI on a mode-specific config key or a new branch on the mode outside that function.
+
+**F&O membership on day D is the previous session's NSE list** (point 17 of PR #27's list,
+approved by Raj on 13 Dec 2026). D's bhavcopy exists only after D's close, so the morning
+universe uses P's list, the newest known before 09:15. One rule for paper and live:
+`engine.daily.db_universe` builds `DbDataset(..., fo_membership_from_previous_session=True)`.
+No previous session in range gives no evidence (fail closed). Research backtests still use
+D's own list (point P3 below).
+
+### What still differs, and how each could close
+
+| # | Difference | Why | Proposal |
+|---|---|---|---|
+| D1 | Order placement and fills are simulated (`PaperBroker`: fills from ticks, 10% volume cap, 1-tick slippage without depth, no queue position) | The only intended difference; no Kite order adapter before M6 | Keep. M6 broker-execution acceptance compares paper fills with Kite fills on the same days |
+| D2 | Fill and order-update delivery: paper fills arrive in-process (`session.on_feed` feeds ticks to the paper exchange, then `oms.sync`); live fills will come from Kite's order updates | Follows from D1 | M6: the Kite adapter drives the same `oms.sync`; the paper tick hook becomes the order-update hook. No OMS change |
+| D3 | No circuit locks in paper fills (point 4) | Ticks carry no bands | Closable now: give the paper broker the day's band prices from the universe and refuse fills beyond them, as SimBroker does |
+| D4 | No broker margin checks or rejections (margin, RMS, MIS block, freeze quantity) | Paper accepts every valid order | Partly closable: a paper margin check at 1x against `capital_inr`; RMS-style rejects stay covered by FakeBroker tests of the OMS reject path |
+| D5 | Separate venture latch and ledger per mode (point 1) | Paper losses must never count against real money | Keep (P1). The code path is the same; only the scope label differs |
+| D6 | Restart with an unresolved intent (point 13): the paper exchange is rebuilt from the database, so an unsent intent stays UNKNOWN for the day; live will look it up by tag in Kite's order book | Follows from D1; the OMS lookup-by-tag code is shared | Keep (fails closed) |
+| D7 | Live refuses each day before M6 | No live order broker | Closes at M6 with the Kite adapter, behind hard rules 1 and 2 |
+| D8 | The Kite token file setting sits under `paper:` (`paper.kite_session_file`) though live reads it too | Historical name | Closable: move to a neutral `kite:` section together with PR #27's deploy docs (P5) |
+| D9 | A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are not built (point 16) | Not mode-specific: shared OMS and reconciliation code missing for both modes | Build in one follow-up before the M4 gate, tested on the paper broker plus FakeBroker scenarios (stale depth and LTP, REVERSED within 5 s, two clean reconciliations 5 s apart) |
+
+`algot paper replay` records `backtest`-mode runs on a simulated clock; it is a test tool,
+not a paper/live difference.
+
+### Please confirm (parity)
+
+- P1. **Venture latch and ledger stay separate per mode** (D5), rather than paper and live
+  sharing one latch.
+- P2. **Kite morning cross-check of the F&O list** (optional, not approved): compare P's NSE
+  list with the morning Kite instrument master and alert on a difference. Not built.
+- P3. **Align research backtests to the previous-session F&O rule.** Backtests on the
+  database use D's own list, which is one day of look-ahead for stocks entering or leaving
+  F&O. Aligning them changes research results, so it is spec v1.1 territory; not changed.
+- P4. **Live refuses each day with an alert until M6** (D7), instead of starting no trading
+  service at all as before.
+- P5. **Move `paper.kite_session_file` to a `kite:` section** (D8), after PR #27 merges.
+- P6. **Close D3 and D4 in the paper broker** (band refusal, 1x margin check) as a small
+  follow-up.
 
 ## Session close and the closing auction
 
