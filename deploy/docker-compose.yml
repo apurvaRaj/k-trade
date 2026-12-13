@@ -59,6 +59,8 @@ services:
       ALGOT_DATABASE_URL: postgresql://algot:${ALGOT_DEV_DB_PASSWORD:-algot}@postgres:5432/algot
     volumes:
       - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
+      # Raw tick recordings (paper.record_ticks) land in data/ticks on the host disk.
+      - ${ALGOT_HOST_DIR:-../var}/data:/app/var/data
     depends_on:
       postgres:
         condition: service_healthy

@@ -83,6 +83,29 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   `nsearchives.nseindia.com` works and is what the code uses. NSE also refuses after roughly 490
   fast bhavcopy downloads, so load history month by month with pauses.
 - Backups: see "Backups" below. A restore has never been tested on the server; do the drill once.
-- The engine container mounts only `kite/`; with `paper.record_ticks: true` ticks would be
-  written inside the container. It is false (Zerodha has not confirmed data storage).
+- Tick recording (`paper.record_ticks`) is **on** from the deploy of PR 35 (oms.md point 6;
+  Zerodha's data-storage confirmation was not obtained). Deploy only after a market close. The engine mounts
+  `$ALGOT_HOST_DIR/data` read-write at `/app/var/data`, so files land in
+  `$ALGOT_HOST_DIR/data/ticks/` on the host disk (the folder must belong to uid 10001, see
+  marketdata.md).
+
+## Disk use of tick recording
+
+The server has about 8 GB free (shared with PostgreSQL, Docker images and logs). Rough
+estimate for about 180 instruments at about one full-mode tick per second per instrument
+over 09:15 to 15:30: about 4 million frames of about 184 bytes, so **roughly 0.7 to 1.2 GB per
+day as NDJSON** (base64 inflates it by a third) and **about 0.2 to 0.4 GB gzipped**. This is a
+calculation, not a measurement: check the first day's file size and update this section.
+
+- Each engine start writes its own part file (`YYYYMMDD-paper.partN.ndjson`), so a restart
+  never joins a half-written line or overwrites an earlier part. Closed files are gzipped in a
+  worker thread after the day is complete and at the next start-up (about 40 s per GB; never
+  while trading, and never replacing an existing `.gz`). Replay reads `.gz` and ignores one
+  half-written last line.
+- `paper.record_min_free_gb` (default 2): at start-up the recorder is not started below this
+  free space; during the session free space is checked about every 1000 writes. When it
+  falls under the limit, or a write fails, recording stops, a CRITICAL alert
+  (`tick_recording_stopped`) is raised and trading continues. Recording never stops trading.
+- Nothing deletes old files. Monitor with `df -h /srv/algot` and `du -sh /srv/algot/data/ticks`
+  each week; copy old `.gz` files off the server (or delete them) before the disk fills.
 - Kite's login is manual by design; automating it means storing the password and 2FA.

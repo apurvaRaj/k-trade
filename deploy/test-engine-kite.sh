@@ -20,9 +20,9 @@ chmod 0600 "$host/kite-api-key.env" "$host/kite.env" "$host/kite/kite-token.env"
 chmod 0700 "$host/kite"
 # As on the server: kite/ belongs to the image's algot user (uid 10001), owner-only.
 if [[ "$(id -u)" == 0 ]]; then
-  chown -R 10001:10001 "$host/kite"
+  chown -R 10001:10001 "$host/kite" "$host/data"
 else
-  sudo chown -R 10001:10001 "$host/kite"
+  sudo chown -R 10001:10001 "$host/kite" "$host/data"
 fi
 
 export ALGOT_HOST_DIR="$host"
@@ -57,5 +57,8 @@ except OSError:
     pass
 else:
     raise AssertionError("kite/ must be mounted read-only")
-print("engine container: API key present, no API secret, token file readable, kite/ read-only")
+data = Path("/app/var/data/ticks")
+data.mkdir(parents=True, exist_ok=True)
+(data / "probe").write_text("x")  # tick recordings must be writable
+print("engine container: API key present, no API secret, token file readable, kite/ read-only, data/ writable")
 '
