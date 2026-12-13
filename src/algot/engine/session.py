@@ -208,6 +208,8 @@ class TradingSession:
             notional_cap=float(self.limits.position_notional_cap),
         )
         self.open: dict[uuid.UUID, _Open] = {}
+        self._watch_at: datetime | None = None
+        self.oms.emergency_limit = self._emergency_limit
         self.taken: set[tuple[str, int]] = set()
         self.last_price: dict[int, Decimal] = {}
         self.quotes: dict[int, ExitQuote] = {}
@@ -300,6 +302,14 @@ class TradingSession:
         ctx = member.ctx
         low, high = inward_band(ctx.band_low, ctx.band_high, ctx.tick_paise)
         return Decimal(str(round(low, 2))), Decimal(str(round(high, 2)))
+
+    def _emergency_limit(self, token: int, buy: bool) -> Decimal | None:
+        """Marketable limit for an excess flatten: the band edge, rounded inward (A-DUAL-EXIT)."""
+        member = self.universe.members.get(token)
+        if member is None:
+            return None
+        low, high = band_limit(member) or self._band_estimate(member)
+        return high if buy else low
 
     def _note_quote(self, t: FeedTick, at: datetime) -> None:
         """Keep the last price and best bid/ask with their times (A-EXIT-PRICING)."""
@@ -529,6 +539,7 @@ class TradingSession:
             for pos in list(self.open.values()):
                 if pos.exit_reason is None:
                     await self._start_exit(pos, "flatten")
+        await self._watch_exits(now)
         await self.check_breakers()
         if now >= self.plan.escalate_at and not self._escalated:
             self._escalated = True
@@ -536,6 +547,20 @@ class TradingSession:
             self._drop_closed()
             if self.open:
                 self._escalate()
+        self._drop_closed()
+
+    async def _watch_exits(self, now: datetime) -> None:
+        """While an exit or an incident is open, sync with the broker every second so a
+        double exit (REVERSED) is seen within 5 s and its excess order goes out in that pass."""
+        watching = self.oms.incidents.has_open() or any(
+            p.exit_reason is not None for p in self.open.values()
+        )
+        if not watching:
+            return
+        if self._watch_at is not None and now - self._watch_at < timedelta(seconds=1):
+            return
+        self._watch_at = now
+        await self.oms.sync()
         self._drop_closed()
 
     def _escalate(self) -> None:
@@ -842,6 +867,7 @@ class TradingSession:
             breakers=frozenset(self.blocks()),
             foreign_positions=self.foreign,
             unreconciled=not self.reconciled,
+            incident_open=self.oms.incidents.has_open(),
         )
 
     def blocks(self) -> set[str]:

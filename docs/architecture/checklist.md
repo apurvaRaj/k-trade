@@ -48,7 +48,7 @@ traceability row is `tested`.
 - [x] M4a: venture-stop latch and daily ledger
 - [x] M4b: trading session, target/time/flatten exits with the ladder, day-end escalation, session close from the calendar, `algot paper replay`
 - [x] M4c: live feed in the engine (scheduled daily session, restart resume), breakers, kill switch via `commands` and `algot ops`, alerts sender, reconciliation, rate limiter (ADR-0023)
-- [ ] M4 rows still `planned`: FR-02 (universe), FR-06/FR-07 (many signals on one bar), FR-08 (late fill after cancel), NFR-03 (latency replay), NFR-09 (correlation id), A-ONE-EXIT-ORDER (stop fills during a target modify), A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT
+- [ ] M4 rows still `planned`: FR-02 (universe), FR-06/FR-07 (many signals on one bar), FR-08 (late fill after cancel), NFR-03 (latency replay), NFR-09 (correlation id), A-ONE-EXIT-ORDER (stop fills during a target modify)
 
 ## Carried forward
 

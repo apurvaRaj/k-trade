@@ -185,7 +185,7 @@ rule since spec v1.2 (point P3 below).
 | D6 | Restart with an unresolved intent (point 13): the paper exchange is rebuilt from the database, so an unsent intent stays UNKNOWN for the day; live will look it up by tag in Kite's order book | Follows from D1; the OMS lookup-by-tag code is shared | Keep (fails closed) |
 | D7 | Live refuses each day before M6 | No live order broker | Closes at M6 with the Kite adapter, behind hard rules 1 and 2 |
 | D8 | The Kite token file setting sits under `paper:` (`paper.kite_session_file`) though live reads it too | Historical name | Closable: move to a neutral `kite:` section together with PR #27's deploy docs (P5) |
-| D9 | A-EXIT-PRICING is built (PR 1 of 2: `oms/exit_pricing.py`). A-DUAL-EXIT and A-INCIDENT are not built yet (point 16) | Not mode-specific: shared OMS and reconciliation code missing for both modes | Build in one follow-up before the M4 gate, tested on the paper broker plus FakeBroker scenarios (stale depth and LTP, REVERSED within 5 s, two clean reconciliations 5 s apart) |
+| D9 | A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are built (`oms/exit_pricing.py`, `oms/incident.py`; see "Exit safety (D9)") | Not mode-specific: shared OMS and reconciliation code missing for both modes | Build in one follow-up before the M4 gate, tested on the paper broker plus FakeBroker scenarios (stale depth and LTP, REVERSED within 5 s, two clean reconciliations 5 s apart) |
 
 `algot paper replay` records `backtest`-mode runs on a simulated clock; it is a test tool,
 not a paper/live difference.
@@ -204,6 +204,36 @@ not a paper/live difference.
 - P5. **Move `paper.kite_session_file` to a `kite:` section** (D8), after PR #27 merges.
 - P6. **Close D3 and D4 in the paper broker** (band refusal, 1x margin check) as a small
   follow-up.
+
+## Exit safety (D9)
+
+Shared by paper and live (rule 11); no migration (incidents are append-only `events`).
+
+- **Exit pricing** (A-EXIT-PRICING): see point 9.
+- **Dual exit** (A-DUAL-EXIT): when two exit-side orders both fill, the position's net quantity
+  crosses zero and its state is REVERSED. While an exit or an incident is open the session
+  syncs with the broker every second, so the reversal is seen within 5 s. The same pass
+  cancels any wrong-way exit order and places an `EXCESS_FLATTEN` order sized from the
+  broker's net quantity for the instrument, at the circuit band inside it (marketable), so the
+  flatten goes out within 1 s of detection. `EXCESS_FLATTEN` sits outside the one-live-exit
+  index (as it is meant to coexist with the old order). After 3 excess orders on one position
+  an `INCIDENT_NEEDS_OPERATOR` CRITICAL alert asks for manual action. An exit order whose
+  cancel outcome is UNKNOWN puts the position in DUAL_EXIT_RISK: no second exit is placed until
+  a broker snapshot settles it.
+- **Incident** (A-INCIDENT): REVERSED, STOP_UNKNOWN and DUAL_EXIT_RISK open an incident
+  (`INCIDENT_OPENED`, CRITICAL alert). While one is open, entries are refused
+  (`incident_open`) and exits are sized from the broker's net quantity, not our books
+  (`SIZED_FROM_BROKER`). It closes only after two CLEAN reconciliations at least 5 s apart
+  with the position resolved (`INCIDENT_RECON`, `INCIDENT_CLOSED`); the engine reconciles
+  every 5 s while an incident is open. A restart rebuilds open incidents and their progress
+  from those events.
+- **Audit never blocks trading** (`oms/audit.py`): audit writes use their own transaction and
+  any failure is logged and swallowed. The in-memory incident book, not the audit row, is
+  what trading acts on.
+
+Please confirm (D9): the excess flatten uses the circuit band as its limit (marketable, like a
+market order); 3 excess attempts before the operator is called; entries stay blocked until
+the incident closes (about 10 s after the position is flat, at the earliest).
 
 ## Session close and the closing auction
 
@@ -266,8 +296,7 @@ M4c (this PR):
 16. **M4 rows still `planned`** (follow-up PR before the M4 gate): FR-02 (universe), FR-06 and
     FR-07 (many signals on one bar), FR-08 (late fill after a cancel), NFR-03 (latency replay
     at 50x), NFR-09 (correlation id bar to fill), A-ONE-EXIT-ORDER (stop fills during a target
-    modify), A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT (REVERSED handling and incident
-    closure). `Current milestone` in the traceability matrix stays at M1.
+    modify), (A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT were built in D9.) `Current milestone` in the traceability matrix stays at M1.
 17. **F&O membership on the live day.** Membership comes from F&O bhavcopies, and day D's
     bhavcopy exists only after D's close. In the morning the newest period ends at P (the
     previous session), so `DbDataset.evidence` gives `fo_member = False` for D and the

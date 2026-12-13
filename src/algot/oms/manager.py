@@ -42,7 +42,15 @@ from algot.broker.orders import (
 )
 from algot.domain.types import EntryProposal, Side
 from algot.oms import store
+from algot.oms.audit import audit
 from algot.oms.ids import entry_tag, exit_tag
+from algot.oms.incident import (
+    INCIDENT_STATES,
+    MAX_EXCESS_ATTEMPTS,
+    IncidentBook,
+    excess_order,
+    remainder_qty,
+)
 from algot.oms.state import (
     ActionOutcome,
     OrderState,
@@ -107,6 +115,9 @@ class OrderManager:
         # FIXED price bands as order limits (tick-rounded inward); see engine/bands.py.
         self.band_limits = dict(band_limits or {})
         self._lock = asyncio.Lock()
+        self.incidents = IncidentBook(db, run_id, now)
+        # Set by the engine: the marketable limit for an excess flatten (token, buy) -> price.
+        self.emergency_limit: Callable[[int, bool], Decimal | None] | None = None
 
     def _clamp_price(self, token: int, price: Decimal) -> Decimal:
         """Keep an exit-side price inside the instrument's FIXED band, else the exchange would
@@ -420,14 +431,23 @@ class OrderManager:
             if pos.net_qty == 0:
                 await self._maintain(position_id)
                 return
-            qty = abs(pos.net_qty)
+            qty = await self._incident_qty(pos)  # the broker's quantity during an incident
+            if qty == 0:
+                await self._maintain(position_id)
+                return
             new_limit = self._clamp_price(pos.instrument_token, limit)
             if new_limit != limit:
                 self._note_clamp(pos.instrument_token, "exit limit", limit, new_limit)
             limit = new_limit
             if exit_row is None:
                 await self._place_exit_order(
-                    position_id, pos, leg="FLATTEN", order_type="LIMIT", limit=limit, trigger=None
+                    position_id,
+                    pos,
+                    leg="FLATTEN",
+                    order_type="LIMIT",
+                    limit=limit,
+                    trigger=None,
+                    qty=qty,
                 )
             elif exit_row.state.pending_action == "NONE":
                 outcome: ActionOutcome | None = None
@@ -461,6 +481,7 @@ class OrderManager:
                             order_type="LIMIT",
                             limit=limit,
                             trigger=None,
+                            qty=qty,
                         )
             await self._maintain(position_id)
 
@@ -473,6 +494,7 @@ class OrderManager:
         order_type: Literal["LIMIT", "SL"],
         limit: Decimal,
         trigger: Decimal | None,
+        qty: int | None = None,
     ) -> None:
         inst = self.instruments[pos.instrument_token]
         token = pos.instrument_token
@@ -494,7 +516,7 @@ class OrderManager:
                 instrument_token=pos.instrument_token,
                 transaction_type="SELL" if pos.net_qty > 0 else "BUY",
                 order_type=order_type,
-                qty=abs(pos.net_qty),
+                qty=abs(pos.net_qty) if qty is None else qty,
                 limit_price=limit,
                 trigger_price=trigger,
             )
@@ -593,6 +615,9 @@ class OrderManager:
         await self._align_exit_order(position_id)
         with self.db.begin() as conn:
             self._refresh_position(conn, position_id, self._now())
+            pos = store.load_position(conn, position_id)
+        if pos.state in INCIDENT_STATES:
+            self.incidents.open(position_id, pos.state, {"mode": "oms", "db_net_qty": pos.net_qty})
 
     async def _align_exit_order(self, position_id: uuid.UUID) -> None:
         with self.db.begin() as conn:
@@ -609,8 +634,11 @@ class OrderManager:
             ):
                 await self._action(live_exit, "CANCEL")  # nothing left to protect
             return
-        if pos.net_qty * sign < 0 or pos.state in EXITING_STATES:
-            return  # REVERSED handling is M4c; exits are driven by exit_position
+        if pos.net_qty * sign < 0:
+            await self._handle_reversed(position_id, pos)
+            return
+        if pos.state in EXITING_STATES:
+            return  # exits are driven by exit_position
         if live_exit is None:
             prices = self._stop_prices(position_id, orders)
             if prices is not None:
@@ -646,6 +674,103 @@ class OrderManager:
                         qty=live_exit.state.filled_qty + abs(pos.net_qty),
                     ),
                 )
+
+    async def _handle_reversed(self, position_id: uuid.UUID, pos: store.PositionRow) -> None:
+        """Two exits filled: the position is on the wrong side (A-DUAL-EXIT).
+
+        Cancel any wrong-way exit order, then buy back (or sell) the excess, sized from the
+        broker's net quantity, at once. Called from every sync, which the session runs every
+        second while an exit or an incident is open, so the reversal is seen within 5 s and the
+        excess order goes out in the same pass.
+        """
+        long = pos.intended_side == "LONG"
+        inc = self.incidents.open(
+            position_id, "REVERSED", {"mode": "oms", "db_net_qty": pos.net_qty}
+        )
+        with self.db.begin() as conn:
+            orders = store.position_orders(conn, position_id)
+        wrong_way = _live_exit(orders)
+        if (
+            wrong_way is not None
+            and wrong_way.state.submission == "ACKED"
+            and wrong_way.state.pending_action == "NONE"
+        ):
+            await self._action(wrong_way, "CANCEL")
+        try:
+            broker_net = (await self.broker.net_positions()).get(pos.instrument_token, 0)
+        except (OutcomeUnknown, BrokerUnavailable, BrokerRejected):
+            return  # sized from the broker or not at all; the next sync tries again
+        need = excess_order(intended_long=long, broker_net=broker_net)
+        if need is None:
+            return  # the broker does not agree it is reversed: reconciliation settles it
+        side, qty = need
+        excess = [o for o in orders if o.leg == "EXCESS_FLATTEN"]
+        covered = sum(o.state.qty - o.state.filled_qty for o in excess if o.state.live)
+        if covered >= qty:
+            return
+        if len(excess) >= MAX_EXCESS_ATTEMPTS:
+            audit(
+                self.db,
+                "INCIDENT_NEEDS_OPERATOR",
+                {
+                    "run_id": str(self.run_id),
+                    "incident_id": inc.id,
+                    "position_id": str(position_id),
+                    "broker_net": broker_net,
+                },
+                self._now,
+                severity="CRITICAL",
+                body=f"Position {position_id} is still reversed after {len(excess)} excess "
+                "flatten orders; manual action needed",
+            )
+            return
+        limit = (
+            None
+            if self.emergency_limit is None
+            else self.emergency_limit(pos.instrument_token, side == "BUY")
+        )
+        if limit is None:
+            self.incidents.record_action(position_id, "NO_PRICE", {"broker_net": broker_net})
+            return
+        self.incidents.record_action(
+            position_id,
+            "EXCESS_FLATTEN",
+            {"side": side, "qty": qty - covered, "broker_net": broker_net, "limit": str(limit)},
+        )
+        await self._place_exit_order(
+            position_id,
+            pos,
+            leg="EXCESS_FLATTEN",
+            order_type="LIMIT",
+            limit=limit,
+            trigger=None,
+            qty=qty - covered,
+        )
+
+    def incident_resolved(self, position_id: uuid.UUID) -> bool:
+        """The position is out of the incident states and has no live excess order."""
+        with self.db.begin() as conn:
+            pos = store.load_position(conn, position_id)
+            orders = store.position_orders(conn, position_id)
+        return pos.state not in INCIDENT_STATES and not any(
+            o.leg == "EXCESS_FLATTEN" and o.state.live for o in orders
+        )
+
+    async def _incident_qty(self, pos: store.PositionRow) -> int:
+        """Quantity to exit: our net quantity, or the broker's while an incident is open."""
+        ours = abs(pos.net_qty)
+        if self.incidents.for_position(pos.id) is None:
+            return ours
+        try:
+            net = (await self.broker.net_positions()).get(pos.instrument_token, 0)
+        except (OutcomeUnknown, BrokerUnavailable, BrokerRejected):
+            return ours
+        qty = remainder_qty(intended_long=pos.intended_side == "LONG", broker_net=net)
+        if qty != ours:
+            self.incidents.record_action(
+                pos.id, "SIZED_FROM_BROKER", {"db_qty": ours, "broker_qty": qty}
+            )
+        return qty
 
     def _stop_prices(
         self, position_id: uuid.UUID, orders: list[store.OrderRow]
@@ -695,6 +820,12 @@ def _position_state(
         return "CLOSED" if max_entered > 0 else "FLAT"
     if net * sign < 0:
         return "REVERSED"
+    if (
+        live_exit is not None
+        and live_exit.state.pending_action == "CANCEL"
+        and live_exit.state.pending_outcome == "UNKNOWN"
+    ):
+        return "DUAL_EXIT_RISK"  # the old exit may still be live: no second one until settled
     if pos.state in EXITING_STATES:
         return pos.state
     if live_exit is None:

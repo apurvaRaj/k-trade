@@ -61,6 +61,7 @@ class FlakyBroker:
         self.inner = inner
         self.fail_place: str | None = None  # "lost_after" (placed, answer lost), "lost", "down"
         self.fail_modify: str | None = None
+        self.fail_cancel: str | None = None
         self.place_calls = 0
 
     async def place(self, req: OrderRequest) -> str:
@@ -85,7 +86,10 @@ class FlakyBroker:
         await self.inner.modify(broker_order_id, req)
 
     async def cancel(self, broker_order_id: str) -> None:
+        mode, self.fail_cancel = self.fail_cancel, None
         await self.inner.cancel(broker_order_id)
+        if mode == "lost_after":
+            raise OutcomeUnknown("response lost")
 
     async def orders(self) -> Sequence[BrokerOrder]:
         return await self.inner.orders()

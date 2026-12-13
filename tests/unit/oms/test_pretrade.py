@@ -57,6 +57,7 @@ def test_approves_within_limits(settings: Settings) -> None:
     [
         (EMPTY, EngineFlags(venture_latched=True), "venture_stop"),
         (replace(EMPTY, unknown_orders=1), EngineFlags(), "unknown_order"),
+        (EMPTY, EngineFlags(incident_open=True), "incident_open"),
         (EMPTY, EngineFlags(unreconciled=True), "unreconciled"),
         (EMPTY, EngineFlags(foreign_positions=True), "foreign_positions"),
         (EMPTY, EngineFlags(data_stale=True), "data_stale"),
