@@ -1,5 +1,10 @@
-"""Scheduled paper trading (M4c): ``algot engine --env paper`` runs one session per trading day
-on the live Kite feed, with the paper broker (ADR-0021, ADR-0023).
+"""Scheduled trading (M4c): ``algot engine --env paper`` runs one session per trading day on
+the live Kite feed, with the paper broker (ADR-0021, ADR-0023).
+
+Paper and live run this same daemon (ADR-0008, CLAUDE.md "Paper is live"): the mode only
+labels runs, events, the ledger and the venture latch, and picks the order broker in
+``TradingDaemon._check_order_broker``. Live refuses every day there until M6 brings a Kite
+order adapter; nothing else here may branch on the mode.
 
 Each day, from ``session.universe_build`` (09:00 IST) on a trading day of the NSE calendar:
 
@@ -104,7 +109,11 @@ def default_strategies() -> list[Strategy]:
 def db_universe(db: Engine, day: date) -> tuple[DayUniverse, int | None]:
     from algot.backtest.db import DbDataset
 
-    ds = DbDataset(db, day - timedelta(days=LOOKBACK_DAYS), day)
+    # F&O membership on D is the previous session's list (docs/oms.md item 17), the same
+    # for paper and live.
+    ds = DbDataset(
+        db, day - timedelta(days=LOOKBACK_DAYS), day, fo_membership_from_previous_session=True
+    )
     if day not in ds.calendar():
         raise DayRefused(f"{day} is not in trading_calendar; run 'algot data calendar-sync'")
     return UniverseBuilder(ds).build(day), ds.index_token
@@ -145,14 +154,17 @@ def live_bars_today(
     ]
 
 
-def session_notes(day: date) -> str:
-    return f"paper session {day.isoformat()}"
+def session_notes(day: date, mode: str = "paper") -> str:
+    return f"{mode} session {day.isoformat()}"
 
 
 def find_or_create_run(
     db: Engine, settings: Settings, day: date, git_sha: str
 ) -> tuple[uuid.UUID, uuid.UUID, str]:
-    """(run id, config version id, 'new' | 'resumed' | 'completed') for today's paper run."""
+    """(run id, config version id, 'new' | 'resumed' | 'completed') for today's run in the
+    settings' mode (paper or live)."""
+    mode = settings.config.environment
+    notes = session_notes(day, mode)
     cv_table = table_of(ConfigVersion)
     with db.begin() as conn:
         conn.execute(
@@ -166,7 +178,7 @@ def find_or_create_run(
         ).scalar_one()
         existing = conn.execute(
             select(RUNS.c.id, RUNS.c.status, RUNS.c.config_version_id)
-            .where(and_(RUNS.c.mode == "paper", RUNS.c.notes == session_notes(day)))
+            .where(and_(RUNS.c.mode == mode, RUNS.c.notes == notes))
             .order_by(RUNS.c.started_at.desc())
             .limit(1)
         ).one_or_none()
@@ -176,7 +188,7 @@ def find_or_create_run(
             return existing.id, existing.config_version_id, state
         run = conn.execute(
             insert(RUNS)
-            .values(mode="paper", git_sha=git_sha, config_version_id=cv, notes=session_notes(day))
+            .values(mode=mode, git_sha=git_sha, config_version_id=cv, notes=notes)
             .returning(RUNS.c.id)
         ).scalar_one()
     return uuid.UUID(str(run)), uuid.UUID(str(cv)), "new"
@@ -192,7 +204,12 @@ class DayResult:
     summary: dict[str, Any]
 
 
-class PaperDaemon:
+TRADING_MODES = ("paper", "live")
+
+
+class TradingDaemon:
+    """One session per trading day, the same for paper and live (ADR-0008)."""
+
     def __init__(
         self,
         settings: Settings,
@@ -212,6 +229,9 @@ class PaperDaemon:
     ) -> None:
         self.settings = settings
         self.cfg = settings.config
+        if self.cfg.environment not in TRADING_MODES:
+            raise ValueError(f"the trading daemon runs paper or live, not {self.cfg.environment}")
+        self.mode: str = self.cfg.environment
         self.db = db
         self.clock = clock
         self.gate = gate
@@ -225,7 +245,7 @@ class PaperDaemon:
         self.git_sha = git_sha
         self.limiter_time = limiter_time  # (monotonic, sleep) for the rate limiter; tests only
         self.commands = CommandProcessor(
-            db, mode="paper", now=clock.now, session_close=self.cfg.session.close
+            db, mode=self.mode, now=clock.now, session_close=self.cfg.session.close
         )
         self.session: TradingSession | None = None
         self.results: list[DayResult] = []
@@ -259,7 +279,7 @@ class PaperDaemon:
             event_with_alert(
                 conn,
                 type_,
-                {"mode": "paper", **payload},
+                {"mode": self.mode, **payload},
                 self.clock.now(),
                 severity=severity,
                 body=body,
@@ -314,12 +334,12 @@ class PaperDaemon:
         try:
             result = await self.run_day(day, sd, stop)
         except (DayRefused, SessionRefused) as exc:
-            log.warning("paper session refused: %s", exc)
+            log.warning("%s session refused: %s", self.mode, exc)
             self._alert(
                 "SESSION_REFUSED",
                 {"day": day.isoformat(), "reason": str(exc)},
                 "WARNING",
-                f"No paper session on {day}: {exc}",
+                f"No {self.mode} session on {day}: {exc}",
             )
             return
         finally:
@@ -344,7 +364,7 @@ class PaperDaemon:
                     "KITE_LOGIN_NEEDED",
                     {"day": day.isoformat()},
                     "CRITICAL",
-                    "Kite login needed for today's paper session: run 'algot kite login'",
+                    f"Kite login needed for today's {self.mode} session: run 'algot kite login'",
                 )
             if self.clock.now() >= entry_end:
                 return None
@@ -352,12 +372,20 @@ class PaperDaemon:
             await self._wait(stop, TOKEN_RETRY.total_seconds())
         return None
 
+    def _check_order_broker(self) -> None:
+        """The one place paper and live differ: which broker takes the orders. Paper uses the
+        in-process ``PaperBroker``; there is no Kite order adapter before M6 (CLAUDE.md hard
+        rule 1, ADR-0021), so a live day is refused before a run is created."""
+        if self.mode != "paper":
+            raise DayRefused("no live order broker before M6; live mode does not trade")
+
     async def run_day(self, day: date, sd: SessionDay, stop: asyncio.Event) -> DayResult | None:
         cfg = self.cfg
         plan = plan_session(day, sd.open_time, sd.close_time, cfg.session)
+        self._check_order_broker()
         run_id, cv, state = find_or_create_run(self.db, self.settings, day, self.git_sha)
         if state == "completed":
-            log.info("today's paper session already completed")
+            log.info("today's %s session already completed", self.mode)
             return None
         token = await self._wait_for_token(day, plan.entry_end, stop)
         if token is None:
@@ -408,7 +436,7 @@ class PaperDaemon:
             data_dir = Path(cfg.market_data.data_dir)
             if not data_dir.is_absolute():
                 data_dir = REPO_ROOT / data_dir
-            recorder = TickRecorder(data_dir / "ticks" / f"{day:%Y%m%d}-paper.ndjson")
+            recorder = TickRecorder(data_dir / "ticks" / f"{day:%Y%m%d}-{self.mode}.ndjson")
         bars = LiveBarService(
             BarBuilder(plan.open_at, plan.close_at, close_delay=delay),
             self.db,
@@ -426,7 +454,7 @@ class PaperDaemon:
             cfg=cfg,
             plan=plan,
             now=self.clock.now,
-            run_mode="paper",
+            run_mode=self.mode,
             index_token=index_token,
         )
         session.reconciled = False  # no entries before the start-up reconciliation
@@ -435,7 +463,9 @@ class PaperDaemon:
         tokens = sorted({*universe.members, *([index_token] if index_token else [])})
         if state == "resumed":
             session.resume(live_bars_today(self.db, tokens, plan.open_at, self.clock.now()))
-        recon = await reconcile(self.db, broker, oms, trigger="startup", now=self.clock.now)
+        recon = await reconcile(
+            self.db, broker, oms, trigger="startup", now=self.clock.now, mode=self.mode
+        )
         session.on_reconciliation(mismatch=recon.mismatch, foreign=recon.foreign)
 
         queue: asyncio.Queue[FeedEvent] = asyncio.Queue(maxsize=cfg.engine.event_queue_max)
@@ -462,7 +492,9 @@ class PaperDaemon:
                     await self.commands.poll(session)
                     next_cmd = now + timedelta(seconds=cfg.engine.command_poll_seconds)
                 if now >= next_recon:
-                    r = await reconcile(self.db, broker, oms, trigger="minute", now=self.clock.now)
+                    r = await reconcile(
+                        self.db, broker, oms, trigger="minute", now=self.clock.now, mode=self.mode
+                    )
                     session.on_reconciliation(mismatch=r.mismatch, foreign=r.foreign)
                     next_recon = now + timedelta(seconds=cfg.engine.reconcile_interval_seconds)
                 self.iterations += 1
@@ -477,7 +509,9 @@ class PaperDaemon:
             await session.on_feed(queue.get_nowait())
         summary = await session.finish()
         bars.finish()
-        eod = await reconcile(self.db, broker, oms, trigger="eod", now=self.clock.now)
+        eod = await reconcile(
+            self.db, broker, oms, trigger="eod", now=self.clock.now, mode=self.mode
+        )
         summary["reconciliation"] = eod.outcome
         summary["breakers"] = sorted(session.breakers)
         with self.db.begin() as conn:
@@ -488,12 +522,12 @@ class PaperDaemon:
             )
             event_with_alert(
                 conn,
-                "PAPER_DAY_END",
-                {"mode": "paper", **summary},
+                f"{self.mode.upper()}_DAY_END",
+                {"mode": self.mode, **summary},
                 self.clock.now(),
                 severity="INFO" if eod.outcome != "MISMATCH" else "CRITICAL",
                 body=(
-                    f"Paper day end {day}: {summary['approved']} entries, "
+                    f"{self.mode.capitalize()} day end {day}: {summary['approved']} entries, "
                     f"{summary['open_positions']} open, reconciliation {eod.outcome}"
                 ),
             )
@@ -531,10 +565,14 @@ class PaperDaemon:
             )
 
 
+PaperDaemon = TradingDaemon  # the M4c name, kept for callers and tests
+
+
 __all__ = [
     "DayRefused",
     "DayResult",
     "PaperDaemon",
+    "TradingDaemon",
     "db_universe",
     "default_strategies",
     "find_or_create_run",
