@@ -86,7 +86,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
 | PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D3, D4, D8 |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
-| BLOCKED | Raw tick recording (`record_ticks`) until Zerodha confirms data storage is allowed (oms.md point 6). Nifty 500 point-in-time membership has no source |
+| BLOCKED | `paper.record_ticks` stays false until Raj answers the Zerodha question in the decisions table (oms.md point 6). Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal; the engine container has no `data/` mount |
 | KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
 
@@ -106,7 +106,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Flatten 15:10, alert 15:15, order window end 15:20 unchanged | Move them for the 15:15 window | Zerodha's square-off is 15:10 on 3 Aug, 15:12 from about 10 Aug, 15:25 from 7 Dec; the bot closes everything from 15:10 anyway |
 | Kite login stays manual | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020) |
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
-| Zerodha's data and automation terms are Raj's accepted risk | Wait for written answers | Raj removed that item from the requirement list |
+| Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Open question for Raj:** does it also let `paper.record_ticks` be switched on, and does it drop the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days)? Until he says so, keep `record_ticks` false and keep those confirmations in M5 |
 | Dashboard and Telegram were discussed, not decided | | |
 
 ## Immediate next steps
@@ -116,13 +116,38 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
 4. Build the planned M4 rows (point 16 in docs/oms.md); close D3 and D4 if Raj agrees.
 5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
-6. M5: backups and WAL, database login users, Telegram, Tailscale. Zerodha's written confirmations are optional now (Raj accepted the risk).
+6. M5: backups and WAL, database login users, Telegram, Tailscale; Zerodha's live-trading confirmations unless Raj drops them.
+
+## Database and integrations
+
+- **Kite Connect** (`src/algot/broker/kite.py`, `https://api.kite.trade`, `wss://ws.kite.trade`):
+  daily manual login (`algot kite login --token-file`; token valid until about 06:00 next day),
+  historical candles, instrument master, tick feed (read only). No order adapter. Request rates
+  come from `rate_limits` in `config/base.yaml` (8 orders/s, ceiling 9 in code; Kite allows 10/s,
+  200/min). Docs: <https://kite.trade/docs/connect/v3/>.
+- **NSE files** (public, no key; `www.nseindia.com` refuses the VPS, so only the archive host
+  `nsearchives.nseindia.com` is used): F&O ban `/archives/fo/sec_ban/fo_secban_<ddmmyyyy>.csv`,
+  price bands `/content/equities/sec_list_<ddmmyyyy>.csv`, surveillance
+  `/content/cm/REG1_IND<ddmmyy>.csv` (older dates `REG_IND`), F&O bhavcopy
+  `/content/fo/BhavCopy_NSE_FO_0_0_0_<yyyymmdd>_F_0000.csv.zip`, symbol changes
+  `/content/equities/symbolchange.csv`. URL builders: `marketdata/compliance/fetch.py`,
+  `marketdata/fo_membership.py`, `marketdata/symbol_changes.py`.
+- **Telegram**: sender in `alerts/sender.py` (needs `ALGOT_TELEGRAM_BOT_TOKEN` and
+  `alerts.telegram_chat_id`; neither is set, so alerts go to the engine log).
+- **PostgreSQL** (31 tables in `persistence/models.py`): market data (`instruments`,
+  `candles_1m` monthly partitions, `trading_calendar`, `fo_membership`, `corporate_actions`,
+  `hist_downloads`, `symbol_changes`, `market_halts`, `index_membership`), compliance (`compliance_files`, `fo_ban_entries`,
+  `surveillance_entries`, `price_bands`, `compliance_coverage`), trading (`runs`, `signals`,
+  `risk_decisions`, `orders`, `order_events`, `executions`, `positions`, `universe_snapshots`, `universe_members`), control
+  (`commands`, `events`, `alerts_outbox`, `reconciliations`, `daily_ledger`, `running_costs`,
+  `broker_sessions`, `config_versions`). Roles `algot_engine`, `algot_api`, `algot_backup` are
+  NOLOGIN groups; audit tables are append-only. Rules: docs/architecture/README.md.
 
 ## Stack
 
-Python 3.12, uv (locked `uv.lock`), asyncio, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic,
-PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: engine and
-API are two processes from one codebase. Deploy target: a single Mumbai VPS with Docker
+Python 3.12, uv (locked `uv.lock`), asyncio, Pydantic v2, SQLAlchemy 2, Alembic (FastAPI is the planned API
+framework, ADR-0001/0002: **not built, not in `pyproject.toml`**),
+PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: the engine is the only process today; the API (second process) comes in M5. Deploy target: a single Mumbai VPS with Docker
 Compose, systemd and Tailscale, no public ports. Operator interface: Telegram plus CLI.
 
 ## Layout

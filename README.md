@@ -61,9 +61,11 @@ Secrets are read only from the environment; `.env.example` lists them.
 |---|---|
 | `ALGOT_DATABASE_URL` | engine, data jobs, migrations |
 | `ALGOT_TEST_DATABASE_URL` | tests (database is wiped); `ALGOT_REQUIRE_DB=1` turns skips into failures |
-| `ALGOT_KITE_API_KEY`, `ALGOT_KITE_API_SECRET` | `algot kite login` and data jobs (secret never goes to the engine) |
+| `ALGOT_KITE_API_KEY` | engine (tick feed), `algot kite login`, data jobs |
+| `ALGOT_KITE_API_SECRET` | `algot kite login` and data jobs only; the engine never gets it |
 | `ALGOT_KITE_ACCESS_TOKEN` | the day's token, normally written to a token file by `algot kite login --token-file` |
-| `ALGOT_TELEGRAM_BOT_TOKEN`, `ALGOT_OPERATOR_API_TOKEN` | alerts and operator API (M5) |
+| `ALGOT_TELEGRAM_BOT_TOKEN` | Telegram alert sender (`alerts/sender.py`, exists; with `alerts.telegram_chat_id` set, else alerts go to the log; nothing configured yet) |
+| `ALGOT_OPERATOR_API_TOKEN` | operator API (M5, not built) |
 | `ALGOT_HOST_DIR` | deploy: host folder with `kite.env`, `kite-api-key.env`, `kite/`, `data/` (default `var/`) |
 | `ALGOT_PREOPEN_ENV`, `ALGOT_PREOPEN_LOOKBACK` | `deploy/preopen.sh` (default `paper`, 5 sessions) |
 

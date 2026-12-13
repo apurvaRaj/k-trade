@@ -10,7 +10,7 @@ the addendum.
 | M2 Market data | Built and merged; full Kite backfill loaded on the VPS (13 Dec); gate items still open (recorded sessions, adjustment spot check, completeness report) | See [../marketdata.md](../marketdata.md) |
 | M3 Research and backtest | Engine and compliance loaders merged (ASM/GSM from NSE archive, PR #31); real-data runs wait for historical compliance evidence | See [../backtest.md](../backtest.md) |
 | M4 Trading engine (paper) | In progress: M4a, M4b and M4c built; some M4 rows still `planned` (see oms.md) | [oms.md](../oms.md) |
-| M5 Production readiness | Not started | Includes Zerodha written confirmations |
+| M5 Production readiness | Not started | Includes Zerodha written confirmations for live trading (unless Raj drops them; see HANDOVER) |
 | M6 Paper trading and broker execution acceptance | Not started | No live orders before M5 |
 | M7 Small live | Not started | |
 | M8 Ops console (if approved) | Not started | |

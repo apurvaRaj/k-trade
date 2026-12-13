@@ -26,13 +26,31 @@ data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded on
 | M1 Foundation | Done (PR #2) | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Code merged; backfill done on the VPS. Gate still to do: five recorded live sessions plus `eod` (settles the pre-open volume convention), adjustment spot check, completeness report | [marketdata.md](marketdata.md) |
 | M3 Research backtests | Engine and compliance loaders merged; ASM/GSM loads from NSE's archive (PR #31). No real-data run yet | [backtest.md](backtest.md), [compliance.md](compliance.md) |
-| M4 Trading engine (paper) | M4a to M4c merged (PRs #22 to #27, #29, #31, #32). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
+| M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
 | M5 Production readiness | Not started | |
 | M6 Paper trading and broker execution acceptance | Not started; paper gate is 8 weeks and 60 trades per strategy | |
 | M7 Small live | Not started; needs Raj's explicit yes | |
 | M8 Ops console | Only if Raj approves | |
 
 PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
+
+## Unfinished work
+
+| Task | What remains | Files | Depends on | Next step |
+|---|---|---|---|---|
+| M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | `paper.record_ticks` answer (recording) | Decide recording with Raj; run the first-real-data steps |
+| Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
+| Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
+| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
+| D3 and D4 | Paper fills refuse beyond price bands; paper 1x margin check | `broker/` paper broker | Raj's yes (P6) | Small follow-up PR |
+| D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
+| Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
+| Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
+| Engine `data/` mount | Compose mounts only `kite/` for the engine | `deploy/docker-compose.yml` | `record_ticks` decision | Add the mount before enabling recording |
+| Backups and WAL | No regular backup; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
+| Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
+| M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
+| M6, M7, M8 | Paper gate, Kite order adapter, small live, ops console | | M5; Raj's explicit yes for live | Not started |
 
 ## Decisions still open (need Raj)
 
@@ -57,7 +75,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 
 | Blocker | Why it matters | How |
 |---|---|---|
-| Zerodha confirmation of data storage | Raw tick recording (`record_ticks`) stays off (oms.md point 6) | Raj asks Zerodha, or accepts the risk |
+| Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Unclear whether that lets `paper.record_ticks` be switched on and drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days) | Raj says which (oms.md point 6) |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
 | VPS monthly bill | Gate A10 (`research.vps_monthly_inr`) | Raj records the actual cost |
 | M5 and M6 | Live orders | Raj's explicit yes after both pass |

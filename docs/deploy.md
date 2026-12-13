@@ -22,7 +22,7 @@ deliberately not here. Ask Raj or read the AWS console.
   changes. Both are installed and active.
 - Convenience wrappers `ktrade-jobs`, `ktrade-login`, `ktrade-keys` in `/usr/local/bin` on the
   server and scripts in `~/backfill` are **not in the repository**. `ktrade-jobs` is
-  `docker compose run --rm jobs "$@"`, `ktrade-login` is `jobs kite login --env paper
+  `sudo ALGOT_HOST_DIR=/srv/algot docker compose run --rm jobs "$@"`, `ktrade-login` is `jobs kite login --env paper
   --token-file /app/var/kite/kite-token.env`, `ktrade-keys` writes `kite.env` from a silent prompt.
 
 ## A trading day (IST)
@@ -45,9 +45,11 @@ journal (`journalctl -u algot-preopen-nse`); `compliance-coverage` exits 1 while
 
 ```bash
 cd ~/k-trade && git pull --ff-only
-ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml build engine engine-migrate jobs
-ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml run --rm engine-migrate
-ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml up -d engine
+# kite.env and kite-api-key.env are root-only (0600) and compose reads them: use sudo with every compose command.
+# If the new version has a migration, dump the database first (no automatic backup exists yet).
+sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml build engine engine-migrate jobs
+sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml run --rm engine-migrate
+sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml up -d engine
 sudo deploy/systemd/install.sh            # re-installs the units
 ```
 
@@ -61,6 +63,6 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   fast bhavcopy downloads, so load history month by month with pauses.
 - No regular database backup yet (M5). One dump from before migration 0005 sits in `~/backups`.
   Restore has never been tested.
-- The engine container mounts only `kite/`; with `market_data.record_ticks: true` ticks would be
+- The engine container mounts only `kite/`; with `paper.record_ticks: true` ticks would be
   written inside the container. It is false (Zerodha has not confirmed data storage).
 - Kite's login is manual by design; automating it means storing the password and 2FA.
