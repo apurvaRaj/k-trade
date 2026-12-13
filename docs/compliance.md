@@ -45,7 +45,8 @@ writes a `compliance_loaded` event.
 |---|---|---|
 | F&O ban | `https://nsearchives.nseindia.com/archives/fo/sec_ban/fo_secban_DDMMYYYY.csv`; header `Securities in Ban For Trade Date DD-MON-YYYY:` then `n,SYMBOL` rows | the trade date in the header |
 | Price bands | `https://nsearchives.nseindia.com/content/equities/sec_list_DDMMYYYY.csv` (NSE "CM - Price Band complete list"); `Symbol,Series,Security Name,Band,Remarks`, Band a percent or `No Band` | the session after the file date |
-| ASM / GSM (current) | `https://www.nseindia.com/api/reportASM` and `/api/reportGSM` (need the site's cookies; the downloader visits the home page first) | the first session that opens after the fetch |
+| ASM / GSM (archive, used by `deploy/preopen.sh`) | `https://nsearchives.nseindia.com/content/cm/REG1_IND<DDMMYY>.csv`, or `REG_IND<DDMMYY>.csv` for older dates (REG1_IND is 404 for 2024; REG_IND answered for 03-Jun-2024, 02-Jan-2025 and 10-Feb-2026). One row per symbol: `Symbol, GSM, Long Term ASM, Short Term ASM, IRP, ESM` and a column for derivative contracts leaving F&O. `100` or blank = not in that framework; any other value is the stage and lists the symbol. Only GSM, both ASM columns and ESM are read. Published about 20:05 IST; REG1_IND wins when both names exist for a date | the session after the file date |
+| ASM / GSM (current, API) | `https://www.nseindia.com/api/reportASM` and `/api/reportGSM` (need the site's cookies; the downloader visits the home page first) | the first session that opens after the fetch |
 | ASM / GSM (history) | Our CSV: `symbol,framework,stage,from_date,to_date,source_ref` (dates `YYYY-MM-DD`, empty `to_date` = still in force), rebuilt from NSE circulars or a vendor | every session in the window given with `--covers-from` / `--covers-to` |
 
 Layouts were taken from public descriptions and third-party code on 11 Dec 2026. The cloud
@@ -63,13 +64,15 @@ Last-Modified).
 ```
 algot data compliance-ban          --env paper --download-from 2024-01-01 --download-to 2026-12-10
 algot data compliance-bands        --env paper --download-from 2024-01-01 --download-to 2026-12-10
-algot data compliance-surveillance --env paper --download                  # today's lists
+algot data compliance-surveillance --env paper --archive --download-from 2024-01-01 --download-to 2026-12-10
+algot data compliance-surveillance --env paper --download                  # today's lists (API; 403 on the VPS)
 algot data compliance-surveillance --env paper --snapshot asm.json gsm.json --fetched-at 2026-12-11T08:30:00+05:30
 algot data compliance-surveillance --env paper --intervals asm_gsm_history.csv --covers-from 2024-01-01 --covers-to 2026-12-10
 algot data compliance-coverage     --env paper --from 2024-01-01 --to 2026-12-10
 ```
 
-`--dir` loads files fetched another way; `--fetched-at` declares the fetch time when there is
+`--dir` loads files fetched another way (with `--archive`, default
+`<data_dir>/compliance/reg_ind/`); `--fetched-at` declares the fetch time when there is
 no sidecar (otherwise the file's modification time is recorded, basis `file_mtime`).
 `--replace` supersedes a different file already covering a date. Each command prints a
 summary and the per-file errors, and exits 1 if any file failed. `compliance-coverage`
@@ -94,8 +97,11 @@ between 08:00 and 09:00 IST, and the ban list and band list every evening after 
 1. **Fail closed replaces "estimated" in spec 3.1** for ban, circuit and surveillance, as you
    instructed on 11 Dec. The spec text still says "else estimated"; ADR-0019 records the
    change. Spread and MIS stay always-estimated.
-2. **ASM/GSM history has no public archive.** NSE publishes the current lists and circulars
-   only. Until a history is loaded, no historical session is covered, so the gate stays
+2. **ASM/GSM history.** *Update 13 Dec 2026:* NSE's archive host serves daily lists
+   (`REG1_IND` / `REG_IND`, see the sources table), apparently back to at least June 2024, so
+   `--archive --download-from ...` can fill the history. Check a few dates before trusting the
+   whole span (point 11). The original note follows. NSE publishes the current lists and
+   circulars only. Until a history is loaded, no historical session is covered, so the gate stays
    PENDING for any backtest period. Options: (a) rebuild from NSE surveillance circulars into
    the interval CSV (laborious; whoever declares the window vouches it is complete),
    (b) buy the history from a data vendor, (c) start daily snapshots now and gate only on
@@ -123,3 +129,14 @@ between 08:00 and 09:00 IST, and the ban list and band list every evening after 
    towards excluding; a morning fetch avoids it.
 10. **Ban header vs file name.** The header's trade date decides; the file-name date is kept
     for reference only.
+11. **Archive surveillance list (REG1_IND / REG_IND), added 13 Dec 2026** for Monday's paper
+    run because `www.nseindia.com` answers the VPS with HTTP 403. Please confirm:
+    a. `100` means "not in this framework". GSM `0` appears for 67 rows on 11 Dec and is
+       treated as listed (GSM stage 0, fail closed). With this reading a server dry run
+       gave 179 eligible members for 14 Dec (excluded: price 33, F&O ban 5, surveillance 1).
+    b. IRP (insolvency resolution) and the "to be moved out of F&O" column are not read.
+       IRP would map to ASM_IBC under point 3; it was left out because its coding is not yet
+       checked. The F&O-exit column is not a surveillance framework.
+    c. REG_IND and REG1_IND have the same layout and meaning; the parser fails closed on
+       any other header, so a mismatch shows up as a load error, not as an empty list.
+    d. A list dated D applies to the next session, like the band list.

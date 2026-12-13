@@ -301,6 +301,30 @@ def store_surveillance_snapshot(
     return res
 
 
+def store_surveillance_list(
+    conn: Connection,
+    src: SourceFile,
+    rows: Sequence[SurveillanceRow],
+    trade_date: date,
+    resolver: SymbolResolver | None = None,
+    *,
+    replace: bool = False,
+) -> IngestResult:
+    """One file listing ASM and GSM together (NSE archive list); it covers ``trade_date``."""
+    fid, new = _record_file(conn, src, len(rows))
+    res = IngestResult([fid], int(new))
+    claimed = [
+        _claim(conn, Dataset.SURVEILLANCE, p, trade_date, fid, replace) for p in ("ASM", "GSM")
+    ]
+    if not any(claimed):
+        res.already.append(trade_date)
+        return res
+    t = table_of(SurveillanceEntry)
+    res.rows = _insert(conn, t, _surveillance_rows(rows, trade_date, fid, resolver), SURV_KEYS)
+    res.dates.append(trade_date)
+    return res
+
+
 def store_surveillance_intervals(
     conn: Connection,
     src: SourceFile,
@@ -435,5 +459,6 @@ __all__ = [
     "store_ban_list",
     "store_price_bands",
     "store_surveillance_intervals",
+    "store_surveillance_list",
     "store_surveillance_snapshot",
 ]

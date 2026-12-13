@@ -1,0 +1,6 @@
+Symbol,GSM,Long Term ASM,Short Term ASM,IRP,ESM,Derivative contracts in the security to be moved out of F and O
+AAA,100,1,100,100,100,100
+BBB,100,100,100,100,100,100
+OLDCO,0,100,100,100,100,100
+CCC,100,100,2,1,100,1
+DDD,,,,,1,

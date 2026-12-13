@@ -19,7 +19,9 @@ from algot.marketdata.compliance.parsers import (
     parse_ban_list,
     parse_gsm_json,
     parse_price_bands,
+    parse_reg_ind,
     parse_surveillance_intervals,
+    reg_ind_file,
 )
 from algot.marketdata.compliance.store import (
     ComplianceEvidence,
@@ -200,6 +202,88 @@ def test_evidence_reads_none_without_coverage() -> None:
     a = IngestResult([1], 1, [d1], [], 3)
     a.merge(IngestResult([2], 0, [], [d2], 0))
     assert (a.file_ids, a.new_files, a.dates, a.already, a.rows) == ([1, 2], 1, [d1], [d2], 3)
+
+
+# ---------------------------------------------------------------- NSE archive surveillance list
+
+
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE")
+def test_reg_ind_list_reads_gsm_asm_and_esm_and_skips_100() -> None:
+    rows = parse_reg_ind((FIX / "surveillance" / "REG1_IND030326.csv").read_bytes())
+    assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
+        ("AAA", "ASM_LT", "1"),
+        ("CCC", "ASM_ST", "2"),  # IRP and the F&O-exit column are not read
+        ("DDD", "ESM", "1"),
+        ("OLDCO", "GSM", "0"),  # 0 is not 100: listed (fail closed)
+    ]
+    other = b"SYMBOL,Graded Surveillance Measure,Long_Term_ASM,Short_Term_ASM,ESM\nX,100.0,Y,,\n"
+    assert [(r.framework, r.stage) for r in parse_reg_ind(other)] == [("ASM_LT", "Y")]
+
+
+@pytest.mark.parametrize(
+    ("content", "match"),
+    [
+        (b"Name,GSM,Long Term ASM,Short Term ASM,ESM\nX,1,1,1,1\n", "Symbol"),
+        (b"Symbol,GSM,Long Term ASM,ESM\nX,1,1,1\n", "ASM_ST"),
+        (b"Symbol,GSM,GSM Stage,Long Term ASM,Short Term ASM,ESM\nX,1,1,1,1,1\n", "GSM"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n", "no rows"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n,1,1,1,1\n", "without a symbol"),
+        (b"\xff\xfe", "UTF-8"),
+    ],
+)
+def test_reg_ind_unknown_layout_fails_closed(content: bytes, match: str) -> None:
+    with pytest.raises(ComplianceParseError, match=match):
+        parse_reg_ind(content)
+
+
+def test_reg_ind_file_names() -> None:
+    assert reg_ind_file("REG1_IND111226.csv") == (date(2026, 12, 11), True)
+    assert reg_ind_file("REG_IND030624.csv") == (date(2024, 6, 3), False)
+    assert reg_ind_file("reg1_ind111226.CSV") == (date(2026, 12, 11), True)
+    assert reg_ind_file("REG1_IND311326.csv") is None  # month 13
+    assert reg_ind_file("sec_list_11122026.csv") is None
+    assert cf.reg_ind_urls(date(2026, 12, 11)) == (
+        "https://nsearchives.nseindia.com/content/cm/REG1_IND111226.csv",
+        "https://nsearchives.nseindia.com/content/cm/REG_IND111226.csv",
+    )
+
+
+def test_download_reg_ind_falls_back_to_reg_ind_and_prefers_reg1(tmp_path: Path) -> None:
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        url = str(req.url)
+        seen.append(url.rsplit("/", 1)[-1])
+        if "REG1_IND030624" in url or "070624" in url:
+            return httpx.Response(404)
+        return httpx.Response(200, content=b"Symbol,GSM\n")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    days = [date(2024, 6, 3), date(2026, 12, 11), date(2024, 6, 7)]
+    res = cf.download_reg_ind(days, tmp_path, _clock, client=client)
+    assert [p.name for p in res.saved] == ["REG_IND030624.csv", "REG1_IND111226.csv"]
+    assert res.missing == [date(2024, 6, 7)]
+    assert seen == [
+        "REG1_IND030624.csv",
+        "REG_IND030624.csv",
+        "REG1_IND111226.csv",
+        "REG1_IND070624.csv",
+        "REG_IND070624.csv",
+    ]
+    again = cf.download_reg_ind(days[:2], tmp_path, _clock, client=client)
+    assert again.present == res.saved
+    assert len(seen) == 5  # files on disk are not fetched again
+    (tmp_path / "REG_IND111226.csv").write_bytes(b"older name")
+    (tmp_path / "notes.csv").write_bytes(b"x")
+    assert [p.name for p in cf.reg_ind_files(tmp_path)] == [
+        "REG_IND030624.csv",
+        "REG1_IND111226.csv",  # REG1_IND wins over REG_IND for the same date
+    ]
+    (tmp_path / "REG1_IND111226.csv").unlink()
+    assert cf.reg_ind_files(tmp_path)[-1].name == "REG_IND111226.csv"
+    bad = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(403)))
+    with pytest.raises(httpx.HTTPStatusError):
+        cf.download_reg_ind([date(2026, 12, 10)], tmp_path, _clock, client=bad)
 
 
 # ---------------------------------------------------------------- downloads and provenance
