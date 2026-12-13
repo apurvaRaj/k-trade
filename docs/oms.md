@@ -185,7 +185,7 @@ rule since spec v1.2 (point P3 below).
 | D6 | Restart with an unresolved intent (point 13): the paper exchange is rebuilt from the database, so an unsent intent stays UNKNOWN for the day; live will look it up by tag in Kite's order book | Follows from D1; the OMS lookup-by-tag code is shared | Keep (fails closed) |
 | D7 | Live refuses each day before M6 | No live order broker | Closes at M6 with the Kite adapter, behind hard rules 1 and 2 |
 | D8 | The Kite token file setting sits under `paper:` (`paper.kite_session_file`) though live reads it too | Historical name | Closable: move to a neutral `kite:` section together with PR #27's deploy docs (P5) |
-| D9 | A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are not built (point 16) | Not mode-specific: shared OMS and reconciliation code missing for both modes | Build in one follow-up before the M4 gate, tested on the paper broker plus FakeBroker scenarios (stale depth and LTP, REVERSED within 5 s, two clean reconciliations 5 s apart) |
+| D9 | A-EXIT-PRICING is built (PR 1 of 2: `oms/exit_pricing.py`). A-DUAL-EXIT and A-INCIDENT are not built yet (point 16) | Not mode-specific: shared OMS and reconciliation code missing for both modes | Build in one follow-up before the M4 gate, tested on the paper broker plus FakeBroker scenarios (stale depth and LTP, REVERSED within 5 s, two clean reconciliations 5 s apart) |
 
 `algot paper replay` records `backtest`-mode runs on a simulated clock; it is a test tool,
 not a paper/live difference.
@@ -235,8 +235,17 @@ v1.1).
    reference price (spec 4.5), as in the backtester. Pre-trade checks the Rs 1L order
    ceiling and 1x gross exposure at the limit price, but does not repeat the per-position cap,
    because the 0.1% entry chase would push every full-size entry just over it.
-9. **Exit ladder timing.** Steps are 5 s apart, from the last traded price, and end at the
-   circuit band. With no recent price, the exit waits for the next tick.
+9. **Exit ladder timing.** Steps are 5 s apart and end at the circuit band. Each step is an
+   offset from the best bid (sell) or ask (buy) while the depth is at most 2 s old, else from
+   the last price while it is at most 5 s old (`oms/exit_pricing.py`, A-EXIT-PRICING). Every
+   ladder price is held inside a FIXED band (`engine.bands.band_limit`, rounded inward to the
+   tick); a DYNAMIC (No Band) stock has no hard limit, so its estimated band only prices the
+   last step and never clamps or rejects. With neither fresh the exit waits for a fresh quote;
+   after `escalate_seconds` (30) it goes to the band price. Each price is audited as an
+   `EXIT_PRICE` event; a failed audit write is logged and never blocks the exit. **Changed
+   in D9:** earlier, a stale price waited indefinitely. Please confirm the 30 s escalation.
+   A rejected modify of the exit order now cancels it and places a fresh exit order at the
+   same price (still one exit-side order); an UNKNOWN modify waits for the next sync.
 
 M4c (this PR):
 

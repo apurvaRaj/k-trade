@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from algot.broker.marketdata import FeedTick, FeedTicks
 from algot.broker.orders import (
     BrokerOrder,
+    BrokerRejected,
     BrokerTrade,
     BrokerUnavailable,
     ModifyRequest,
@@ -76,6 +77,8 @@ class FlakyBroker:
 
     async def modify(self, broker_order_id: str, req: ModifyRequest) -> None:
         mode, self.fail_modify = self.fail_modify, None
+        if mode == "reject":
+            raise BrokerRejected("modification refused")
         if mode == "lost_after":
             await self.inner.modify(broker_order_id, req)
             raise OutcomeUnknown("response lost")
