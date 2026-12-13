@@ -38,7 +38,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 
 | Task | What remains | Files | Depends on | Next step |
 |---|---|---|---|---|
-| M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | `paper.record_ticks` answer (recording) | Decide recording with Raj; run the first-real-data steps |
+| M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | Recording is on from PR 35 (decided 13 Dec) | Run the first-real-data steps |
 | Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
 | Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
 | Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
@@ -46,7 +46,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
 | Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
-| Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks` still false | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Raj's yes (oms.md point 6); deploy after a market close | Set `record_ticks: true` in `config/base.yaml` only (not paper.yaml or live.yaml, rule 11), deploy, check disk after day 1 |
+| Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deploy, then check file size and disk after day 1 and update docs/deploy.md |
 | Backups and WAL | No regular backup; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
 | Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
 | M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
@@ -75,7 +75,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 
 | Blocker | Why it matters | How |
 |---|---|---|
-| Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Unclear whether that lets `paper.record_ticks` be switched on and drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days) | Raj says which (oms.md point 6) |
+| Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Recording is now decided (on, 13 Dec). Unclear whether it also drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days); they stay in M5 | Raj says (oms.md point 6) |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
 | VPS monthly bill | Gate A10 (`research.vps_monthly_inr`) | Raj records the actual cost |
 | M5 and M6 | Live orders | Raj's explicit yes after both pass |

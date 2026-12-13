@@ -72,7 +72,7 @@ is refused. A day that does not fit the frozen times, or has an empty universe, 
 with an alert. A refused login during the session alerts and ends the feed; entries then
 stop on stale data while exits keep running on the clock.
 
-Tick recording is off (`paper.record_ticks: false`). When on it writes gzipped NDJSON to
+Tick recording is on (`paper.record_ticks: true`, point 6). It writes gzipped NDJSON to
 `data/ticks/` (the engine mounts `$ALGOT_HOST_DIR/data` read-write), stops with a CRITICAL alert
 when free disk is under `paper.record_min_free_gb`, and never stops trading (docs/deploy.md).
 
@@ -232,7 +232,7 @@ v1.1).
    broker does not refuse fills at a band; entries at a band are already refused by the
    strategies' band check.
 5. **Telegram and API kill switch in M5**, CLI kill switch in M4c.
-6. **Raw tick recording off in paper** until Zerodha answers on data storage.
+6. **Raw tick recording on** (`paper.record_ticks: true` in `config/base.yaml` only, rule 11), by Mona Lisa's decision on 13 Dec 2026 ("everything should be recorded and auditable", answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?"). Merging PR 35 switches it on without Zerodha's confirmation. ADR-0021 point 5 (recording off) is superseded by this decision. Zerodha's live-trading confirmations stay in M5.
 7. **Paper parameters.** Until research picks a parameter set, paper sessions use each
    family's frozen default parameters.
 8. **Pre-trade per-position cap.** The Rs 33,333 per-position cap is applied by sizing at the

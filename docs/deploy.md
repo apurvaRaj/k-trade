@@ -83,9 +83,8 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   `nsearchives.nseindia.com` works and is what the code uses. NSE also refuses after roughly 490
   fast bhavcopy downloads, so load history month by month with pauses.
 - Backups: see "Backups" below. A restore has never been tested on the server; do the drill once.
-- Tick recording (`paper.record_ticks`) is **off**. Raj decides when to switch it on, in a
-  separate change after he has answered the Zerodha data-storage question (oms.md point 6);
-  do not enable it before the deploy after a market close. The engine now mounts
+- Tick recording (`paper.record_ticks`) is **on** from the deploy of PR 35 (oms.md point 6;
+  Zerodha's data-storage confirmation was not obtained). Deploy only after a market close. The engine mounts
   `$ALGOT_HOST_DIR/data` read-write at `/app/var/data`, so files land in
   `$ALGOT_HOST_DIR/data/ticks/` on the host disk (the folder must belong to uid 10001, see
   marketdata.md).

@@ -86,7 +86,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
 | PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D3, D4, D8 |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
-| BLOCKED | `paper.record_ticks` stays false until Raj answers the Zerodha question in the decisions table (oms.md point 6). Nifty 500 point-in-time membership has no source |
+| BLOCKED | Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
 | KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
 
@@ -106,7 +106,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Flatten 15:10, alert 15:15, order window end 15:20 unchanged | Move them for the 15:15 window | Zerodha's square-off is 15:10 on 3 Aug, 15:12 from about 10 Aug, 15:25 from 7 Dec; the bot closes everything from 15:10 anyway |
 | Kite login stays manual | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020) |
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
-| Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Open question for Raj:** does it also let `paper.record_ticks` be switched on, and does it drop the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days)? Until he says so, keep `record_ticks` false and keep those confirmations in M5 |
+| Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Recording decided 13 Dec:** Mona Lisa: "everything should be recorded and auditable", and answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?", so `paper.record_ticks` is true in `config/base.yaml` (merging PR 35 switches it on without Zerodha's confirmation). **Still open:** whether it drops the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days); keep them in M5 until Raj says |
 | Dashboard and Telegram were discussed, not decided | | |
 
 ## Immediate next steps
