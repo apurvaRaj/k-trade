@@ -430,8 +430,9 @@ class OrderManager:
                     position_id, pos, leg="FLATTEN", order_type="LIMIT", limit=limit, trigger=None
                 )
             elif exit_row.state.pending_action == "NONE":
+                outcome: ActionOutcome | None = None
                 if exit_row.state.modify_count < HARD_MAX_MODIFICATIONS:
-                    await self._action(
+                    outcome = await self._action(
                         exit_row,
                         "MODIFY",
                         ModifyRequest(
@@ -440,8 +441,14 @@ class OrderManager:
                             qty=exit_row.state.filled_qty + qty,
                         ),
                     )
-                else:
-                    await self._action(exit_row, "CANCEL")
+                if outcome in (None, "REJECTED"):
+                    # No modifications left, or the broker refused this one (A-EXIT-PRICING):
+                    # cancel, wait for the order to end, then place a fresh exit at the price.
+                    # An UNKNOWN modify is not replaced: the next sync settles it first.
+                    with self.db.begin() as conn:
+                        exit_row = store.load_order(conn, exit_row.id)
+                    if exit_row.state.live and exit_row.state.pending_action == "NONE":
+                        await self._action(exit_row, "CANCEL")
                     await self._sync_unlocked()
                     with self.db.begin() as conn:
                         pos = store.load_position(conn, position_id)
