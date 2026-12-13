@@ -495,12 +495,16 @@ class TradingDaemon:
                 if now >= next_cmd:
                     await self.commands.poll(session)
                     next_cmd = now + timedelta(seconds=cfg.engine.command_poll_seconds)
+                if oms.incidents.has_open():  # closure needs reconciliations 5 s apart
+                    next_recon = min(next_recon, now + timedelta(seconds=5))
                 if now >= next_recon:
                     r = await reconcile(
                         self.db, broker, oms, trigger="minute", now=self.clock.now, mode=self.mode
                     )
                     session.on_reconciliation(mismatch=r.mismatch, foreign=r.foreign)
-                    next_recon = now + timedelta(seconds=cfg.engine.reconcile_interval_seconds)
+                    # An open incident closes on two clean reconciliations 5 s apart (A-INCIDENT).
+                    gap = 5 if oms.incidents.has_open() else cfg.engine.reconcile_interval_seconds
+                    next_recon = now + timedelta(seconds=gap)
                 self.iterations += 1
         finally:
             pump.cancel()
