@@ -301,8 +301,9 @@ class TradingDaemon:
             self._alert(
                 "tick_recording_stopped",
                 {"reason": reason},
-                "WARNING",
-                f"Tick recording stopped ({reason}). Trading continues. Free disk space.",
+                "CRITICAL",
+                f"Audit data is being lost: tick recording stopped ({reason}). "
+                "Trading continues. Free disk space or move old recordings off the server.",
             )
 
         try:

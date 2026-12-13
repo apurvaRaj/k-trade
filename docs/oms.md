@@ -73,7 +73,7 @@ with an alert. A refused login during the session alerts and ends the feed; entr
 stop on stale data while exits keep running on the clock.
 
 Tick recording is off (`paper.record_ticks: false`). When on it writes gzipped NDJSON to
-`data/ticks/` (the engine mounts `$ALGOT_HOST_DIR/data` read-write), stops with a WARNING alert
+`data/ticks/` (the engine mounts `$ALGOT_HOST_DIR/data` read-write), stops with a CRITICAL alert
 when free disk is under `paper.record_min_free_gb`, and never stops trading (docs/deploy.md).
 
 In Docker the `engine` service gets `ALGOT_KITE_API_KEY` from `$ALGOT_HOST_DIR/kite-api-key.env`

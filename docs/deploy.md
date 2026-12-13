@@ -82,7 +82,7 @@ calculation, not a measurement: check the first day's file size and update this 
   and at the next start-up for any file a crash left behind.
 - `paper.record_min_free_gb` (default 2): at start-up the recorder is not started below this
   free space; during the session free space is checked about every 1000 writes. When it
-  falls under the limit, or a write fails, recording stops, a WARNING alert
+  falls under the limit, or a write fails, recording stops, a CRITICAL alert
   (`tick_recording_stopped`) is raised and trading continues. Recording never stops trading.
 - Nothing deletes old files. Monitor with `df -h /srv/algot` and `du -sh /srv/algot/data/ticks`
   each week; copy old `.gz` files off the server (or delete them) before the disk fills.
