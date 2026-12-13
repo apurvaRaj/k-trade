@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gzip
 import json
 import logging
+import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any
 
@@ -33,14 +35,38 @@ log = logging.getLogger(__name__)
 
 
 class TickRecorder:
-    """Appends feed events as NDJSON: {"t": received time, "k": kind, "b64": raw frame}."""
+    """Appends feed events as NDJSON: {"t": received time, "k": kind, "b64": raw frame}.
 
-    def __init__(self, path: Path) -> None:
+    Recording is best effort and never touches trading: when free disk space falls under
+    ``min_free_bytes`` (checked every ``check_every`` writes), or a write fails, the recorder
+    closes the file, stops, and calls ``on_stop(reason)`` once. Later events are dropped.
+    ``close`` only closes the file: it is called from the trading loop. Compression is a
+    separate, slow step (``compress_finished_recordings``) that callers run off the event loop
+    once the day is complete. One file per start (``next_part_path``): an append never joins a
+    half-written last line left by a kill, and a restart never overwrites an earlier part.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        min_free_bytes: int = 0,
+        check_every: int = 1000,
+        on_stop: Callable[[str], None] | None = None,
+    ) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self._fh: IO[str] = path.open("a", encoding="utf-8")
+        self.min_free_bytes = min_free_bytes
+        self.check_every = max(1, check_every)
+        self.on_stop = on_stop
+        self.stopped_reason: str | None = None
+        self._writes = 0
+        self._fh: IO[str] | None = path.open("a", encoding="utf-8")
 
     def write(self, event: FeedEvent) -> None:
+        fh = self._fh
+        if fh is None:
+            return
         rec: dict[str, Any]
         if isinstance(event, FeedTicks):
             rec = {
@@ -52,10 +78,79 @@ class TickRecorder:
             rec = {"t": event.at.isoformat(), "k": "connected"}
         else:
             rec = {"t": event.at.isoformat(), "k": "disconnected", "reason": event.reason}
-        self._fh.write(json.dumps(rec) + "\n")
+        try:
+            if self.min_free_bytes and self._writes % self.check_every == 0:
+                free = shutil.disk_usage(self.path.parent).free
+                if free < self.min_free_bytes:
+                    self._stop(f"free disk {free // 2**20} MB is under the minimum")
+                    return
+            fh.write(json.dumps(rec) + "\n")
+            self._writes += 1
+        except Exception as exc:  # never reach the trading loop
+            self._stop(f"write failed: {exc!r}")
+
+    def _stop(self, reason: str) -> None:
+        self.stopped_reason = reason
+        log.error("tick recording stopped", extra={"reason": reason})
+        self.close()
+        if self.on_stop is not None:
+            try:
+                self.on_stop(reason)
+            except Exception:  # an alert failure must never reach the trading loop
+                log.exception("tick recorder stop callback failed")
 
     def close(self) -> None:
-        self._fh.close()
+        fh, self._fh = self._fh, None
+        if fh is None:
+            return
+        try:
+            fh.close()
+        except Exception:
+            log.exception("tick recording close failed")
+
+
+def compress_recording(path: Path) -> Path | None:
+    """Gzip ``path`` next to itself and remove it. Returns the new path, or None on failure."""
+    target = path.with_name(path.name + ".gz")
+    n = 1
+    while target.exists():  # never overwrite an earlier recording
+        target = path.with_name(f"{path.name}.{n}.gz")
+        n += 1
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        with path.open("rb") as src, gzip.open(tmp, "wb", compresslevel=6) as dst:
+            shutil.copyfileobj(src, dst)
+        tmp.replace(target)
+        path.unlink()
+    except OSError:
+        log.exception("tick recording compression failed", extra={"path": str(path)})
+        tmp.unlink(missing_ok=True)
+        return None
+    return target
+
+
+def next_part_path(ticks_dir: Path, day: date, mode: str) -> Path:
+    """A path no earlier start of this day used, plain or gzipped."""
+    n = 1
+    while True:
+        path = ticks_dir / f"{day:%Y%m%d}-{mode}.part{n}.ndjson"
+        if not path.exists() and not path.with_name(path.name + ".gz").exists():
+            return path
+        n += 1
+
+
+def compress_finished_recordings(ticks_dir: Path, *, keep: Path | None = None) -> list[Path]:
+    """Gzip every ``*.ndjson`` in ``ticks_dir`` except ``keep`` (a file still open).
+
+    Slow for a full day (about 40 s per GB): run it in a worker thread, never in the loop.
+    """
+    if not ticks_dir.is_dir():
+        return []
+    done = []
+    for path in sorted(ticks_dir.glob("*.ndjson")):
+        if path != keep and (target := compress_recording(path)) is not None:
+            done.append(target)
+    return done
 
 
 def bar_row(bar: Bar) -> dict[str, Any]:

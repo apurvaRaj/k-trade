@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
+import logging.handlers
 import re
 import sys
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, TextIO
 
 REDACTED = "[REDACTED]"
@@ -156,6 +158,9 @@ def configure_logging(
     json_format: bool = True,
     secrets: Iterable[str] = (),
     stream: TextIO | None = None,
+    file_path: Path | None = None,
+    max_bytes: int = 50 * 1024 * 1024,
+    backups: int = 40,
 ) -> Redactor:
     """Configure the root logger once at process start. Returns the redactor so callers can
     register secrets that appear later, such as the daily Kite access token."""
@@ -167,6 +172,17 @@ def configure_logging(
     for old in list(root.handlers):
         root.removeHandler(old)
     root.addHandler(handler)
+    if file_path is not None:
+        try:  # a log file that cannot be opened must never stop the process
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            fh = logging.handlers.RotatingFileHandler(
+                file_path, maxBytes=max_bytes, backupCount=backups, encoding="utf-8"
+            )
+            fh.setFormatter(JsonFormatter() if json_format else TextFormatter())
+            fh.addFilter(RedactionFilter(redactor))
+            root.addHandler(fh)
+        except OSError as exc:
+            logging.getLogger(__name__).warning("log file %s unavailable: %s", file_path, exc)
     root.setLevel(level)
     logging.getLogger("alembic").setLevel(logging.WARNING)
     logging.captureWarnings(True)

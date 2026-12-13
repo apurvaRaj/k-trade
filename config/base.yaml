@@ -50,7 +50,7 @@ oms:                          # M4; ADR-0022
 paper:                        # M4 paper broker; ADR-0021
   slippage_ticks: 1           # when a tick has no depth
   volume_cap_pct: 10          # share of each tick's traded volume an order may take
-  record_ticks: false         # raw ticks not stored until Zerodha confirms data storage
+  record_ticks: true          # raw ticks to <data_dir>/ticks/ (decision 13 Dec: audit; Zerodha storage risk accepted)
 
 rate_limits:                  # NFR-06/NFR-11; Kite allows 10 order requests/s and 200/min
   orders_per_second: 8        # hard ceiling 9 in code
@@ -76,3 +76,5 @@ market_data:                  # M2; architecture v2.1 bar rules, addendum P1-02/
 logging:
   level: INFO
   json_format: true
+  # The engine also writes rotating JSON-lines files here (50 MB x 41 files at most).
+  dir: var/logs

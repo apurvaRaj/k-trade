@@ -209,7 +209,9 @@ class PaperBrokerConfig(_Section):
 
     slippage_ticks: int = Field(default=1, ge=0)
     volume_cap_pct: Decimal = Field(default=Decimal("10"), gt=0, le=100)
-    record_ticks: bool = False  # raw tick recording stays off until Zerodha confirms storage
+    record_ticks: bool = False  # raw ticks to <data_dir>/ticks/, gzipped after the session
+    # Recording stops (with an alert) when free disk falls under this; trading never stops.
+    record_min_free_gb: Decimal = Field(default=Decimal("2"), ge=0)
     # Env file written by `algot kite login --token-file` (ADR-0020), re-read before each
     # session because the day's access token changes. Relative to the repo root.
     kite_session_file: str = "var/kite/kite-token.env"
@@ -247,6 +249,10 @@ class ResearchConfig(_Section):
 class LoggingConfig(_Section):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     json_format: bool = True
+    # Also write the log to a rotating file in this folder (empty: stdout/stderr only).
+    dir: str = ""
+    max_mb: int = Field(default=50, ge=1)
+    backups: int = Field(default=40, ge=1)
 
 
 class AppConfig(_Section):

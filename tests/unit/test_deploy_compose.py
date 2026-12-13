@@ -78,3 +78,12 @@ def test_preopen_loads_surveillance_from_the_nse_archive_and_recent_band_lists()
     )
     assert 'compliance-bands --env "$env_name" --download-from "$since"' in script
     assert "--download\n" not in script  # the www.nseindia.com API refuses the VPS (403)
+
+
+def test_engine_mounts_data_folder_read_write_for_tick_recordings() -> None:
+    engine = _services()["engine"]
+    mounts = [v for v in engine.get("volumes", []) if "/app/var/data" in v]
+    assert mounts == ["${ALGOT_HOST_DIR:-../var}/data:/app/var/data"]  # no :ro
+    from algot.settings import MarketDataConfig
+
+    assert CONTAINER_ROOT / MarketDataConfig().data_dir == Path("/app/var/data")

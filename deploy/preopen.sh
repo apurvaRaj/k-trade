@@ -88,20 +88,30 @@ fi
 echo "preopen: $mode for day $day, previous session $prev (files from $since), Kite login from today: $token"
 
 failed=()
+# Every step leaves a PREOPEN_STEP event (start, end, result, checksums of the recent source
+# files in the given data folders) so the day can be audited from the database. A failed audit
+# write never changes the step's result or stops the routine.
 step() {
-  local name="$1"; shift
+  local name="$1" sources="$2"; shift 2
+  local started rc=0 ended src_args=()
+  local s
+  for s in $sources; do src_args+=(--source "$s"); done
   echo "== $name"
-  if ! run_job "$@"; then
-    failed+=("$name")
-  fi
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  run_job "$@" || rc=$?
+  ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  ((rc == 0)) || failed+=("$name")
+  run_job data audit-step --env "$env_name" --step "$name" --day "$day" \
+    --started "$started" --ended "$ended" --exit-code "$rc" "${src_args[@]}" \
+    || echo "preopen: could not record the audit event for $name" >&2
 }
 
 if [[ "$mode" != kite ]]; then
-  step calendar-sync           data calendar-sync --env "$env_name"
-  step compliance-ban          data compliance-ban --env "$env_name" --download-from "$day" --download-to "$day"
-  step compliance-bands        data compliance-bands --env "$env_name" --download-from "$since" --download-to "$prev"
-  step compliance-surveillance data compliance-surveillance --env "$env_name" --archive --download-from "$since" --download-to "$prev"
-  step fo-membership           data fo-membership --env "$env_name" --download-from "$prev" --download-to "$prev"
+  step calendar-sync           ""  data calendar-sync --env "$env_name"
+  step compliance-ban          "compliance/fo_ban" data compliance-ban --env "$env_name" --download-from "$day" --download-to "$day"
+  step compliance-bands        "compliance/price_bands" data compliance-bands --env "$env_name" --download-from "$since" --download-to "$prev"
+  step compliance-surveillance "compliance/reg_ind" data compliance-surveillance --env "$env_name" --archive --download-from "$since" --download-to "$prev"
+  step fo-membership           "bhavcopy_fo" data fo-membership --env "$env_name" --download-from "$prev" --download-to "$prev"
 fi
 
 if [[ "$mode" != nse ]]; then
@@ -110,11 +120,11 @@ if [[ "$mode" != nse ]]; then
     echo "  docker compose -f deploy/docker-compose.yml run --rm jobs kite login --env $env_name --token-file /app/var/kite/kite-token.env" >&2
     exit 2
   fi
-  step instruments-sync        data instruments-sync --env "$env_name" --date "$day"
-  step backfill                data backfill --env "$env_name" --from "$prev" --to "$prev"
+  step instruments-sync        ""  data instruments-sync --env "$env_name" --date "$day"
+  step backfill                ""  data backfill --env "$env_name" --from "$prev" --to "$prev"
 fi
 
-step compliance-coverage     data compliance-coverage --env "$env_name" --from "$day" --to "$day"
+step compliance-coverage     ""  data compliance-coverage --env "$env_name" --from "$day" --to "$day"
 
 if ((${#failed[@]})); then
   echo "preopen: FAILED steps: ${failed[*]}. The engine will exclude instruments without evidence." >&2

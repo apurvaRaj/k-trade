@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -58,10 +59,17 @@ from algot.engine.session import SessionRefused, TradingSession, plan_session
 from algot.marketdata.bars import Bar as LiveBar
 from algot.marketdata.bars import BarBuilder, BarFlag
 from algot.marketdata.calendar import CalendarError, NseCalendar, SessionDay
-from algot.marketdata.live import LiveBarService, TickRecorder, session_until
+from algot.marketdata.live import (
+    LiveBarService,
+    TickRecorder,
+    compress_finished_recordings,
+    next_part_path,
+    session_until,
+)
 from algot.oms import store
 from algot.oms.manager import InstrumentRef, OrderManager
 from algot.oms.reconcile import reconcile
+from algot.persistence.audit import save_broker_login, save_universe
 from algot.persistence.models import Candle1m, ConfigVersion, Run, table_of
 from algot.settings import Settings
 from algot.strategy.base import Strategy
@@ -249,10 +257,12 @@ class TradingDaemon:
             db, mode=self.mode, now=clock.now, session_close=self.cfg.session.close
         )
         self.session: TradingSession | None = None
+        self._background: set[asyncio.Task[None]] = set()
         self.results: list[DayResult] = []
         self.processed = 0  # feed events handled by the session (tests and logs)
         self.iterations = 0  # passes of the session loop
         self._done: set[date] = set()
+        self._token_origin: tuple[str, datetime | None] = ("injected", None)
 
     # ------------------------------------------------------------ defaults
 
@@ -269,8 +279,11 @@ class TradingDaemon:
         if not path.is_absolute():
             path = REPO_ROOT / path
         token = read_access_token(path, fresh_after=fresh_after)
-        if token is None and self.settings.secrets.kite_access_token is not None:
+        if token is not None:
+            self._token_origin = ("file", datetime.fromtimestamp(path.stat().st_mtime, tz=IST))
+        elif self.settings.secrets.kite_access_token is not None:
             token = self.settings.secrets.kite_access_token.get_secret_value() or None
+            self._token_origin = ("env", None)
         return token
 
     # ------------------------------------------------------------ scheduling
@@ -285,6 +298,49 @@ class TradingDaemon:
                 severity=severity,
                 body=body,
             )
+
+    @staticmethod
+    def _ticks_dir(cfg: Any) -> Path:
+        data_dir = Path(cfg.market_data.data_dir)
+        if not data_dir.is_absolute():
+            data_dir = REPO_ROOT / data_dir
+        return data_dir / "ticks"
+
+    @staticmethod
+    async def _compress_recordings(ticks_dir: Path, keep: Path | None = None) -> None:
+        """Gzip closed recordings in a worker thread; a failure never reaches trading."""
+        try:
+            await asyncio.to_thread(compress_finished_recordings, ticks_dir, keep=keep)
+        except Exception:
+            log.exception("tick recording compression failed")
+
+    def _tick_recorder(self, cfg: Any, day: date) -> TickRecorder | None:
+        """Raw tick recorder, or None when off or the disk is already low. Never raises."""
+        if not cfg.paper.record_ticks:
+            return None
+        min_free = int(cfg.paper.record_min_free_gb * 2**30)
+
+        def stopped(reason: str) -> None:
+            self._alert(
+                "tick_recording_stopped",
+                {"reason": reason},
+                "CRITICAL",
+                f"Audit data is being lost: tick recording stopped ({reason}). "
+                "Trading continues. Free disk space or move old recordings off the server.",
+            )
+
+        try:
+            ticks_dir = self._ticks_dir(cfg)
+            ticks_dir.mkdir(parents=True, exist_ok=True)
+            today = next_part_path(ticks_dir, day, self.mode)
+            free = shutil.disk_usage(ticks_dir).free
+            if free < min_free:
+                stopped(f"not started: free disk {free // 2**20} MB is under the minimum")
+                return None
+            return TickRecorder(today, min_free_bytes=min_free, on_stop=stopped)
+        except OSError as exc:
+            stopped(f"not started: {exc}")
+            return None
 
     def _calendar(self) -> NseCalendar:
         if self.calendar is None:
@@ -393,7 +449,24 @@ class TradingDaemon:
             if stop.is_set():
                 return None
             raise DayRefused("no Kite access token from today before the entry window ended")
+        source, file_mtime = self._token_origin
+        save_broker_login(
+            self.db,
+            day=day,
+            source=source,
+            token_file_mtime=file_mtime,
+            expires_at=datetime.combine(day + timedelta(days=1), TOKEN_FRESH_FROM, tzinfo=IST),
+            now=self.clock.now(),
+        )
         universe, index_token = self.universe_loader(day)
+        save_universe(
+            self.db,
+            universe,
+            mode=self.mode,
+            run_id=run_id,
+            config_version_id=cv,
+            now=self.clock.now(),
+        )
         if not universe.members:
             raise DayRefused("empty universe (missing data or compliance evidence?)")
         ticks = {t: Decimal(m.ctx.tick_paise) / 100 for t, m in universe.members.items()}
@@ -435,12 +508,15 @@ class TradingDaemon:
             band_limits=exchange_band_limits(universe.members),
         )
         delay = timedelta(seconds=cfg.market_data.bar_close_delay_seconds)
-        recorder = None
-        if cfg.paper.record_ticks:
-            data_dir = Path(cfg.market_data.data_dir)
-            if not data_dir.is_absolute():
-                data_dir = REPO_ROOT / data_dir
-            recorder = TickRecorder(data_dir / "ticks" / f"{day:%Y%m%d}-{self.mode}.ndjson")
+        recorder = self._tick_recorder(cfg, day)
+        if cfg.paper.record_ticks:  # earlier parts: in the background, never delay the session
+            task = asyncio.create_task(
+                self._compress_recordings(
+                    self._ticks_dir(cfg), keep=recorder.path if recorder else None
+                )
+            )
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
         bars = LiveBarService(
             BarBuilder(plan.open_at, plan.close_at, close_delay=delay),
             self.db,
@@ -539,6 +615,8 @@ class TradingDaemon:
                     f"{summary['open_positions']} open, reconciliation {eod.outcome}"
                 ),
             )
+        if recorder is not None:  # the day is complete: now the slow gzip, off the loop
+            await self._compress_recordings(recorder.path.parent)
         return DayResult(day, run_id, summary)
 
     async def _pump(
