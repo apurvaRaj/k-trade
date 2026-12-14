@@ -1,6 +1,6 @@
 # Deployment and daily operations (paper engine on the VPS)
 
-State as of 14 Dec 2026 (server facts as verified 13 Dec), verified on the server by the operator's session. The repository is
+State as of 14 Dec 2026 (server facts as verified 13 Dec; the cherry-pick below is as reported on 14 Dec, not re-verified), verified on the server by the operator's session. The repository is
 public: connection details (address, SSH key, AWS account and resource ids, emails) are
 deliberately not here. Ask Raj or read the AWS console.
 
@@ -54,7 +54,7 @@ sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml up -d
 sudo deploy/systemd/install.sh            # re-installs the units
 ```
 
-Do not deploy during market hours. The server is on 34433d7. `main` (f71a626) adds exit safety (PR 44) and the dashboard (PRs 42, 45, 46, migration 0006); these wait until after Monday 14 Dec's close. The database is at migration 0005 until then (the new migration needs the backup check above). The dashboard is opt-in (`--profile dashboard`, see dashboard.md) and needs its DB login created first.
+Do not deploy during market hours. The server is on 34433d7 with e96a953 (the PR 50 engine fix) cherry-picked on top, so its checkout is not a clean `main` commit: before `git pull --ff-only`, run `git status` and `git log --oneline -5`, and expect to reconcile the cherry-pick (for example `git reset --hard origin/main` after confirming nothing else is local). `main` (3e6aabc) adds exit safety (PR 44) and the dashboard (PRs 42, 45, 46, migration 0006); these are reviewed after the 14 Dec close and installed only after Mona says so. The database is at migration 0005 until then (the new migration needs the backup check above). The dashboard is opt-in (`--profile dashboard`, see dashboard.md) and needs its DB login created first.
 
 ## Backups and logs
 
@@ -76,11 +76,13 @@ Do not deploy during market hours. The server is on 34433d7. `main` (f71a626) ad
   and `max-file 3` (about 150 MB each at most). Recreating the containers (`up -d`) applies it and **drops the old container's log**: before the first `up -d` after this change run `sudo docker logs algot-engine-1 > /srv/algot/engine-before-rotation.log 2>&1` (same for `algot-postgres-1`).
   The engine's own audit trail is the database, which the dump covers. Engine logs are also written to `/srv/algot/logs`.
 
-## Server state (13 Dec 2026, unchanged on 14 Dec)
+## Server state (14 Dec 2026)
 
+- Engine fix of PR 50 (e96a953: one evaluation per closed minute, see HANDOVER.md "14 Dec 2026 incident") is cherry-picked onto 34433d7 and the engine was restarted at 1:20 PM IST on 14 Dec. This is as reported; verify with `git log` and `docker compose ps` on the server.
 - `main` at 34433d7 is deployed, with tick recording on, `algot-backup-db.timer` active and engine
   logs in `/srv/algot/logs`.
-- Exit safety (PR 44, which also carries the exit-pricing change of PRs 38 and 40) is merged to `main` but **must not be installed before Monday 14 Dec's close**. Deploy only after a market close.
+- Exit safety (PR 44, which also carries the exit-pricing change of PRs 38 and 40), the dashboard and migration 0006 are merged to `main` but **not installed**. Review them after the 14 Dec close and ask Mona before installing. Deploy only after a market close.
+- Daily check after the close: the day-end (SESSION_END) record of instruments evaluated per minute should be about the whole universe; a `THIN_MINUTE` warning means a minute had under 90% of the stocks.
 
 ## Limits to know
 

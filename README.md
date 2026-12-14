@@ -7,7 +7,9 @@ risk or order path.
 
 Status (14 Dec 2026): M1 to M3, M4a to M4c, the D9 exit-safety work and the read-only dashboard (v1) are built and merged. Real Kite data is loaded
 on the server (about 65 million one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026). The
-scheduled paper engine runs on a Mumbai VPS (starts 08:30 IST, stops 17:00 IST, Monday to Friday); its first live trading day is Monday 14 Dec 2026. The server runs `main` 34433d7 (tick recording on, daily database backup, paper price-band and margin checks, full audit trail). `main` has since gained exit safety (PR 44) and the dashboard (PRs 42, 45, 46); **none of that is installed on the server, and PR 44 must not be installed before Monday 14 Dec's close.**
+scheduled paper engine runs on a Mumbai VPS (starts 08:30 IST, stops 17:00 IST, Monday to Friday); its first live trading day is Monday 14 Dec 2026. The server runs `main` 34433d7 (tick recording on, daily database backup, paper price-band and margin checks, full audit trail) **plus the engine fix of PR 50 (commit e96a953) cherry-picked on top, restarted at 1:20 PM IST on 14 Dec** (as reported; not re-checked on the server). The rest of `main` (exit safety, PR 44; the dashboard, PRs 42, 45, 46; migration 0006) is **not installed**; it waits for review after the 14 Dec close, and Mona is asked before it is installed.
+
+**14 Dec incident:** the engine evaluated only the first few stocks each minute and gave 0 signals; fixed in PR 50 (see docs/HANDOVER.md, "14 Dec 2026 incident"). 14 Dec was only a partial paper day; the first full day is Tue 15 Dec.
 No strategy has been tested on real data yet. **Paper trading is live trading with only the
 order placement simulated** (CLAUDE.md hard rule 11). There is still no code that can place a
 real order: no Kite order adapter exists before M6. There is no HTTP API yet; the operator interface is the CLI (`algot ops`) and, from M5, Telegram. A read-only dashboard exists (built, not deployed): [docs/dashboard.md](docs/dashboard.md).

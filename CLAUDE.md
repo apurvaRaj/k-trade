@@ -75,7 +75,7 @@ Where things live:
 | [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
 | [docs/dashboard.md](docs/dashboard.md) | Read-only dashboard: run it, its DB role, sections (ADR-0024) |
 
-## Current status (14 Dec 2026, `main` f71a626; the server runs 34433d7)
+## Current status (14 Dec 2026, `main` 3e6aabc; the server runs 34433d7 plus e96a953 cherry-picked)
 
 Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind.
 
@@ -86,6 +86,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | COMPLETED | Real Kite backfill: 64,982,455 one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026; F&O membership, symbol changes, calendar loaded. Do not re-download |
 | COMPLETED | Paper = live parity (rule 11), pre-open automation, NSE archive ASM/GSM loader, VPS and schedule: auto start 08:30 IST, auto stop 17:00 IST, Mon to Fri (docs/deploy.md) |
 | COMPLETED | Merged after the last handover (PRs 35 to 39, all on the server at 34433d7): tick recording on with gzip and low-disk stop, daily database dump with rotation (disk now 60 GB), paper price-band refusal and 1x margin check (D3, D4), full audit trail per paper day |
+| COMPLETED, DEPLOYED BY CHERRY-PICK | Bar-batching fix (PR 50, e96a953, 14 Dec): the engine now buffers bars per minute and evaluates a minute once, when `BarBuilder.closed_through` says it is closed. Day-end audit record of instruments evaluated per minute, per-strategy skip counts, and a `THIN_MINUTE` warning when a minute has under 90% of the stocks. Running on the server as a cherry-pick onto 34433d7, restarted 1:20 PM IST 14 Dec (as reported, not verified from the repository) |
 | COMPLETED, NOT DEPLOYED | Exit safety (PR 44, merged to `main` 13 Dec; it also carries the exit-pricing change of PRs 38 and 40): exit pricing, dual exit, incidents (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT). **Do not install on the server before Monday 14 Dec's close** |
 | COMPLETED, NOT DEPLOYED | Dashboard v1 (PRs 42, 45, 46, ADR-0024, migration 0006 and the `algot_dashboard` read-only role): setup in docs/dashboard.md |
 | PARTIALLY COMPLETED | M2 real-data gate: five recorded live sessions plus `eod`, adjustment spot check and completeness report still to do |
@@ -96,7 +97,9 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
-| KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
+| KNOWN ISSUE | Real-data runs are mostly unverified. 14 Dec was only a partial paper day (the bar bug gave 0 signals until the fix); the first full day is Tue 15 Dec. **Untested:** profit-target exits, the 14:50 and 15:10 timed exits, backup restore, Telegram alerts, the 08:30 auto start |
+| KNOWN ISSUE | VWAP pullback signals on 14 Dec were rejected by the cost rule: stops were 0.3 to 0.7% of price, about 1.0 to 1.5% is needed. Not a bug; do not loosen the rule without Raj |
+| KNOWN ISSUE | A paper fill and a real fill may differ slightly; paper results are an estimate |
 
 Verification on `main` 1c22ddd, 13 Dec 2026 (not re-run for this docs update; PR 44 reported 537 passed, 96% coverage after merging `main`): ruff format and check, mypy --strict (85 files),
 import-linter (4 kept, 0 broken) and the traceability check pass. With PostgreSQL 16 and
@@ -120,8 +123,8 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 
 ## Immediate next steps
 
-1. Mon 14 Dec: the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in with `Kite-Login.cmd` on his PC between 08:35 and 08:45, not before about 08:35 (the instrument list may be stale); a token is valid only if written after 06:00 IST. Universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event.
-2. After the close: the server is on 34433d7 (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). PR 44 (exit safety) and the dashboard are on `main` but not installed: **install nothing before Monday 14 Dec's close**, then deploy `main` (migrations 0006) following docs/deploy.md and check the first day's tick file size and disk. Read the day's reconciliation.
+1. Every trading day (first full day Tue 15 Dec): the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in with `Kite-Login.cmd` on his PC between 08:35 and 08:45, not before about 08:35 (the instrument list may be stale); a token is valid only if written after 06:00 IST. Universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event, **including the instruments-per-minute record in SESSION_END (about 180 stocks a minute is normal; a `THIN_MINUTE` warning or a low count means the bar bug or a feed gap)**.
+2. After the close: the server is on 34433d7 plus e96a953 (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). PR 44 (exit safety), the dashboard and migration 0006 are on `main` but not installed. Review them after the close and **ask Mona before installing**; then follow docs/deploy.md and check the first day's tick file size and disk. Note that a plain `git pull` on the server would now bring e96a953 in twice (cherry-pick plus merge); check `git status` and `git log` first. Read the day's reconciliation.
 3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
 4. Build the remaining planned M4 rows (point 16 in docs/oms.md).
 5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
@@ -228,6 +231,7 @@ ALGOT_TEST_DATABASE_URL=postgresql://algot:algot@localhost:5432/algot_test \
 
 ## Conventions
 
+- **Test with messy minute boundaries.** On 14 Dec the engine saw about 11 of 180 stocks a minute and produced 0 signals, because bars were dispatched before the minute was closed for all instruments. Synthetic replays whose ticks start at :05 hid it. Replay and engine tests must feed ticks that arrive late, out of order and straddle the minute close, the way a real feed does. Each day, read the instruments-per-minute record at day end.
 - Determinism: strategies and risk are pure; the clock is injected; same code path for
   backtest, paper and live (ADR-0008, hard rule 11).
 - Money and order prices are tick-exact (integer paise for rounding); floats are allowed in
