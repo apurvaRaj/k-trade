@@ -75,7 +75,7 @@ Where things live:
 | [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
 | [docs/dashboard.md](docs/dashboard.md) | Read-only dashboard: run it, its DB role, sections (ADR-0024) |
 
-## Current status (13 Dec 2026, `main` 1c22ddd)
+## Current status (14 Dec 2026, `main` f71a626; the server runs 34433d7)
 
 Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind.
 
@@ -84,18 +84,21 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | COMPLETED | M0 spec v1.0 (frozen), v1.1 (closing auction) and v1.2 (previous session's F&O list), both approved by Raj 13 Dec |
 | COMPLETED | M1 foundation, M2 market-data code, M3 backtest engine and compliance loaders, M4a to M4c (OMS, paper broker, scheduled paper engine, breakers, reconciliation, alerts, operator commands) |
 | COMPLETED | Real Kite backfill: 64,982,455 one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026; F&O membership, symbol changes, calendar loaded. Do not re-download |
-| COMPLETED | Paper = live parity (rule 11), pre-open automation, NSE archive ASM/GSM loader, VPS and schedule (docs/deploy.md) |
+| COMPLETED | Paper = live parity (rule 11), pre-open automation, NSE archive ASM/GSM loader, VPS and schedule: auto start 08:30 IST, auto stop 17:00 IST, Mon to Fri (docs/deploy.md) |
+| COMPLETED | Merged after the last handover (PRs 35 to 39, all on the server at 34433d7): tick recording on with gzip and low-disk stop, daily database dump with rotation (disk now 60 GB), paper price-band refusal and 1x margin check (D3, D4), full audit trail per paper day |
+| COMPLETED, NOT DEPLOYED | Exit safety (PR 44, merged to `main` 13 Dec; it also carries the exit-pricing change of PRs 38 and 40): exit pricing, dual exit, incidents (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT). **Do not install on the server before Monday 14 Dec's close** |
+| COMPLETED, NOT DEPLOYED | Dashboard v1 (PRs 42, 45, 46, ADR-0024, migration 0006 and the `algot_dashboard` read-only role): setup in docs/dashboard.md |
 | PARTIALLY COMPLETED | M2 real-data gate: five recorded live sessions plus `eod`, adjustment spot check and completeness report still to do |
-| PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER, A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT (docs/oms.md point 16). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
+| PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (docs/oms.md point 16; A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are now tested). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
 | PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
 | PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
-| PENDING | Telegram delivery, database backups and WAL, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain) |
+| PENDING | Telegram delivery, WAL archiving and a restore test (the daily dump exists), copying dumps off the server, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
 | KNOWN ISSUE | Real-data runs have not happened: the live tick feed, a full real paper day, the scheduled 08:30 start, Telegram and a backup restore are all unverified |
 
-Verification on `main` 1c22ddd, 13 Dec 2026: ruff format and check, mypy --strict (85 files),
+Verification on `main` 1c22ddd, 13 Dec 2026 (not re-run for this docs update; PR 44 reported 537 passed, 96% coverage after merging `main`): ruff format and check, mypy --strict (85 files),
 import-linter (4 kept, 0 broken) and the traceability check pass. With PostgreSQL 16 and
 `ALGOT_REQUIRE_DB=1`, `pytest --cov` gave 490 passed, 2 skipped (live-Kite contract tests),
 coverage 96.4% (gate 90%). The full run takes about 5 minutes.
@@ -112,21 +115,22 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Kite login stays manual | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020) |
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
 | Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Recording decided 13 Dec:** Mona Lisa: "everything should be recorded and auditable", and answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?", so `paper.record_ticks` is true in `config/base.yaml` (merging PR 35 switches it on without Zerodha's confirmation). **Still open:** whether it drops the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days); keep them in M5 until Raj says |
-| Dashboard and Telegram were discussed, not decided | | |
+| Read-only dashboard, built as ADR-0024 (no buttons; kill, pause and flatten stay in Telegram and `algot ops`) | Control console | Smaller risk surface; separate process and SELECT-only role |
+| Telegram was discussed, not decided | | |
 
 ## Immediate next steps
 
-1. Mon 14 Dec: the server starts 08:30; Raj logs in 08:35 to 08:45; universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event.
-2. After the close: `main` 34433d7 is already deployed (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). **Do not merge or deploy PRs 38 and 40 before Monday 14 Dec's close.** Read the day's reconciliation.
+1. Mon 14 Dec: the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in with `Kite-Login.cmd` on his PC between 08:35 and 08:45, not before about 08:35 (the instrument list may be stale); a token is valid only if written after 06:00 IST. Universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event.
+2. After the close: the server is on 34433d7 (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). PR 44 (exit safety) and the dashboard are on `main` but not installed: **install nothing before Monday 14 Dec's close**, then deploy `main` (migrations 0006) following docs/deploy.md and check the first day's tick file size and disk. Read the day's reconciliation.
 3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
-4. Build the planned M4 rows (point 16 in docs/oms.md); close D3 and D4 if Raj agrees.
+4. Build the remaining planned M4 rows (point 16 in docs/oms.md).
 5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
 6. M5: backups and WAL, database login users, Telegram, Tailscale; Zerodha's live-trading confirmations unless Raj drops them.
 
 ## Database and integrations
 
 - **Kite Connect** (`src/algot/broker/kite.py`, `https://api.kite.trade`, `wss://ws.kite.trade`):
-  daily manual login (`algot kite login --token-file`; token valid until about 06:00 next day),
+  daily manual login (`algot kite login --token-file`, or `Kite-Login.cmd` on Raj's PC, 08:35 to 08:45 IST; token valid until about 06:00 next day, accepted only if written after 06:00 that day),
   historical candles, instrument master, tick feed (read only). No order adapter. Request rates
   come from `rate_limits` in `config/base.yaml` (8 orders/s, ceiling 9 in code; Kite allows 10/s,
   200/min). Docs: <https://kite.trade/docs/connect/v3/>.
@@ -152,7 +156,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 
 Python 3.12, uv (locked `uv.lock`), asyncio, Pydantic v2, SQLAlchemy 2, Alembic (FastAPI is the planned API
 framework, ADR-0001/0002: **not built, not in `pyproject.toml`**),
-PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: the engine is the only process today; the API (second process) comes in M5. Deploy target: a single Mumbai VPS with Docker
+PostgreSQL 16 as the only store (no Redis, no message broker). Modular monolith: the engine is the only trading process today (a read-only dashboard process exists, not deployed); the API comes in M5. Deploy target: a single Mumbai VPS with Docker
 Compose, systemd and Tailscale, no public ports. Operator interface: Telegram plus CLI.
 
 ## Layout

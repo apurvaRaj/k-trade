@@ -1,5 +1,7 @@
 # Dashboard (ADR-0024)
 
+Status (14 Dec 2026): v1 is built and merged (PRs 42, 45, 46) but **not deployed**. Deploy it after Monday 14 Dec's close with the rest of `main`, following deploy.md; create the `dashboard` login first (below).
+
 A read-only page for the day. It never writes and has no buttons: kill, pause and flatten stay
 in Telegram and `algot ops`. It runs as its own process, so stopping it cannot affect trading.
 

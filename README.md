@@ -5,13 +5,12 @@ short MIS, unattended in market hours, with deterministic risk controls. Rs 1 la
 1x leverage, and a Rs 25,000 venture stop that includes running costs. No LLM in the signal,
 risk or order path.
 
-Status (13 Dec 2026): M1 to M3 and M4a to M4c are built and merged. Real Kite data is loaded
+Status (14 Dec 2026): M1 to M3, M4a to M4c, the D9 exit-safety work and the read-only dashboard (v1) are built and merged. Real Kite data is loaded
 on the server (about 65 million one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026). The
-scheduled paper engine runs on a Mumbai VPS; its first live trading day is Monday 14 Dec 2026.
+scheduled paper engine runs on a Mumbai VPS (starts 08:30 IST, stops 17:00 IST, Monday to Friday); its first live trading day is Monday 14 Dec 2026. The server runs `main` 34433d7 (tick recording on, daily database backup, paper price-band and margin checks, full audit trail). `main` has since gained exit safety (PR 44) and the dashboard (PRs 42, 45, 46); **none of that is installed on the server, and PR 44 must not be installed before Monday 14 Dec's close.**
 No strategy has been tested on real data yet. **Paper trading is live trading with only the
 order placement simulated** (CLAUDE.md hard rule 11). There is still no code that can place a
-real order: no Kite order adapter exists before M6. There is no frontend and no HTTP API yet;
-the operator interface is the CLI (`algot ops`) and, from M5, Telegram.
+real order: no Kite order adapter exists before M6. There is no HTTP API yet; the operator interface is the CLI (`algot ops`) and, from M5, Telegram. A read-only dashboard exists (built, not deployed): [docs/dashboard.md](docs/dashboard.md).
 
 **Branch:** work from `main`. GitHub's default branch may still point at an older
 `claude/...` branch that is far behind `main`; check out `main` explicitly.
@@ -71,7 +70,7 @@ Secrets are read only from the environment; `.env.example` lists them.
 
 ## Database
 
-PostgreSQL 16 only. `uv run alembic upgrade head` applies migrations 0001 to 0005 (31 tables in
+PostgreSQL 16 only. `uv run alembic upgrade head` applies migrations 0001 to 0006 (31 tables in
 `src/algot/persistence/models.py`). Migrations are forward-only in production; each new table
 adds its own grants. The engine refuses to start if the schema is not at head (exit code 6).
 
@@ -82,19 +81,21 @@ adds its own grants. The engine refuses to start if the schema is not at head (e
 - Server: one Ubuntu VPS in AWS Mumbai running Docker Compose (`postgres`, `engine`; one-off
   `jobs` service) and systemd units from `deploy/systemd/`. The runbook is in
   [docs/deploy.md](docs/deploy.md). Build: `docker compose -f deploy/docker-compose.yml build`.
-- There is no frontend and no HTTP API in the repository yet (API and Caddy come in M5).
+- Daily rhythm: instance starts 08:30 IST, NSE files load at 08:35, Raj logs in to Kite 08:35 to 08:45, universe 09:00, feed 09:15, instance stops 17:00. **Kite login** (manual, once a day): on Raj's Windows PC, double-click `Kite-Login.cmd` (a local helper, not in the repository) between 08:35 and 08:45 IST. Do not log in before about 08:35: the instrument list may still be stale. The engine accepts a token only if the token file was written after 06:00 IST that day, so a login the evening before does not count.
+- Dashboard: read-only page, `algot dashboard serve`; see [docs/dashboard.md](docs/dashboard.md). There is no HTTP API yet (API and Caddy come in M5).
 
 ## Layout
 
 ```
 src/algot/        clock, settings, observability, persistence, engine (daily scheduler,
                   session, ops commands), cli, marketdata (M2), domain, strategy, risk,
-                  backtest (M3), oms (M4), alerts, broker (market data, paper broker)
+                  backtest (M3), oms (M4), alerts, broker (market data, paper broker),
+                  dashboard (read-only page)
 migrations/       Alembic, forward-only in production
 config/           YAML config, no secrets
 tests/            unit/ and integration/ (real PostgreSQL)
 docs/architecture architecture index, traceability matrix, checklist
-docs/adr/         decision records 0001-0023
+docs/adr/         decision records 0001-0024
 docs/research/    research spec (M0): v1.0 frozen, v1.1 and v1.2 approved
 deploy/           Dockerfile, docker-compose.yml, preopen.sh, systemd/ (pre-open timer and watcher)
 scripts/          dev and CI helpers
