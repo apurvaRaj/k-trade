@@ -73,6 +73,7 @@ Where things live:
 | [docs/compliance.md](docs/compliance.md) | M3 compliance loaders (ban, bands, ASM/GSM from NSE archive), sources, points for Raj |
 | [docs/deploy.md](docs/deploy.md) | The Mumbai VPS, daily schedule, pre-open routine, deploy steps, limits |
 | [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
+| [docs/dashboard.md](docs/dashboard.md) | Read-only dashboard: run it, its DB role, sections (ADR-0024) |
 
 ## Current status (13 Dec 2026, `main` 1c22ddd)
 
@@ -172,6 +173,7 @@ src/algot/
   backtest/       M3: universe, SimBroker, runner, walk-forward, bootstrap, acceptance, reports
   oms/            M4: order state, ids, positions, store, order manager, reconciliation
   alerts/         M4c: alert outbox writes and the sender (Telegram or log)
+  dashboard/      read-only web page (ADR-0024); reads the DB only, imported by the CLI only
 migrations/       Alembic, forward-only in production
 config/           base.yaml + backtest/paper/live.yaml (no secrets)
 tests/            unit/, integration/ (real PostgreSQL), contract/, fixtures/
