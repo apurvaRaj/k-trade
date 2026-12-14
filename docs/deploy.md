@@ -1,6 +1,6 @@
 # Deployment and daily operations (paper engine on the VPS)
 
-State as of 13 Dec 2026, verified on the server by the operator's session. The repository is
+State as of 14 Dec 2026 (server facts as verified 13 Dec), verified on the server by the operator's session. The repository is
 public: connection details (address, SSH key, AWS account and resource ids, emails) are
 deliberately not here. Ask Raj or read the AWS console.
 
@@ -11,7 +11,7 @@ deliberately not here. Ask Raj or read the AWS console.
   ports); that is not set up yet (M5).
 - **Schedule:** EventBridge Scheduler starts the instance at 08:30 IST and stops it at 17:00 IST,
   Monday to Friday. The first scheduled start was due on Mon 14 Dec 2026 and had not been
-  observed when this was written. Docker containers restart by themselves after a boot (tested).
+  observed when this was written (auto start 08:30, auto stop 17:00). Docker containers restart by themselves after a boot (tested).
 - Docker Compose (`deploy/docker-compose.yml`): `postgres` and `engine` (`algot engine --env
   paper`) run all the time; `engine-migrate` and `jobs` are one-off. The checkout is
   `~/k-trade` on the server. Host folder `ALGOT_HOST_DIR=/srv/algot` holds `kite.env` (API key
@@ -32,7 +32,7 @@ deliberately not here. Ask Raj or read the AWS console.
 |---|---|---|
 | 08:30 | Instance starts | EventBridge |
 | 08:35 | NSE files load: calendar, ban list, price bands (last 5 sessions), ASM/GSM from the NSE archive, F&O membership of the previous session (about 4 min) | systemd timer |
-| 08:35 to 08:45 | **Kite login**, once a day, manual (ADR-0012, ADR-0020). The token file change triggers instruments-sync and the previous session's candle backfill (about 2 min) | Raj |
+| 08:35 to 08:45 | **Kite login**, once a day, manual (ADR-0012, ADR-0020), by `Kite-Login.cmd` on Raj's PC (not in the repository). Not before about 08:35 (the instrument list may be stale). The token is accepted only if written after 06:00 IST. The token file change triggers instruments-sync and the previous session's candle backfill (about 2 min) | Raj |
 | 09:00 | Engine builds the universe from the database and fails closed | engine |
 | 09:15 | Live tick feed starts | engine |
 | 15:10 / 15:15 / 15:20 | Flatten starts / alert if still open / no more orders | engine |
@@ -54,8 +54,7 @@ sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml up -d
 sudo deploy/systemd/install.sh            # re-installs the units
 ```
 
-Do not deploy during market hours. The server was on commit 540df76 (PR #31); `main` was 1c22ddd
-(PRs #30 and #32 not yet deployed, planned after Monday's close). The database is at migration 0005.
+Do not deploy during market hours. The server is on 34433d7. `main` (f71a626) adds exit safety (PR 44) and the dashboard (PRs 42, 45, 46, migration 0006); these wait until after Monday 14 Dec's close. The database is at migration 0005 until then (the new migration needs the backup check above). The dashboard is opt-in (`--profile dashboard`, see dashboard.md) and needs its DB login created first.
 
 ## Backups and logs
 
@@ -77,11 +76,11 @@ Do not deploy during market hours. The server was on commit 540df76 (PR #31); `m
   and `max-file 3` (about 150 MB each at most). Recreating the containers (`up -d`) applies it and **drops the old container's log**: before the first `up -d` after this change run `sudo docker logs algot-engine-1 > /srv/algot/engine-before-rotation.log 2>&1` (same for `algot-postgres-1`).
   The engine's own audit trail is the database, which the dump covers. Engine logs are also written to `/srv/algot/logs`.
 
-## Server state (13 Dec 2026)
+## Server state (13 Dec 2026, unchanged on 14 Dec)
 
 - `main` at 34433d7 is deployed, with tick recording on, `algot-backup-db.timer` active and engine
   logs in `/srv/algot/logs`.
-- **Do not merge or deploy PRs 38 and 40 before Monday 14 Dec's close.** Deploy only after a market close.
+- Exit safety (PR 44, which also carries the exit-pricing change of PRs 38 and 40) is merged to `main` but **must not be installed before Monday 14 Dec's close**. Deploy only after a market close.
 
 ## Limits to know
 

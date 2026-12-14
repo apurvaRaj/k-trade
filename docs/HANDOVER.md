@@ -1,6 +1,6 @@
 # Handover
 
-Status of AlgoT as of **13 Dec 2026** (`main` 1c22ddd), for a Claude session (or person) picking
+Status of AlgoT as of **14 Dec 2026** (`main` f71a626; the server runs 34433d7), for a Claude session (or person) picking
 up the work. Read [CLAUDE.md](../CLAUDE.md) first: hard rules, stack, commands, PR process, and
 the status table with decisions and next steps. This file adds the milestone detail, open
 questions and the ADR index. Where this file and the code differ, the code and ADRs win.
@@ -9,9 +9,9 @@ questions and the ADR index. Where this file and the code differ, the code and A
 
 The approved architecture (v2.1 plus the v2.1.1 addendum) and the research spec (v1.0 frozen,
 v1.1 and v1.2 approved 13 Dec 2026) define a long/short MIS intraday system on NSE F&O cash
-stocks via Zerodha Kite. M1 to M4c are built and merged. About 65 million one-minute Kite bars
+stocks via Zerodha Kite. M1 to M4c, the D9 exit-safety work and the read-only dashboard (v1) are built and merged. About 65 million one-minute Kite bars
 (280 symbols, 3 Jun 2024 to 11 Dec 2026) are loaded on a Mumbai VPS that runs the scheduled
-**paper** engine; its first live day is Mon 14 Dec 2026. **No strategy has been tested on real
+**paper** engine; its first live day is Mon 14 Dec 2026. The server runs 34433d7; exit safety (PR 44) and the dashboard are on `main` but **not installed, and nothing is installed before Monday 14 Dec's close**. **No strategy has been tested on real
 data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded only for about
 8 to 14 Dec 2026 and the gate fails closed. **No code can place a real order.** Server details:
 [deploy.md](deploy.md).
@@ -26,7 +26,8 @@ data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded on
 | M1 Foundation | Done (PR #2) | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Code merged; backfill done on the VPS. Gate still to do: five recorded live sessions plus `eod` (settles the pre-open volume convention), adjustment spot check, completeness report | [marketdata.md](marketdata.md) |
 | M3 Research backtests | Engine and compliance loaders merged; ASM/GSM loads from NSE's archive (PR #31). No real-data run yet | [backtest.md](backtest.md), [compliance.md](compliance.md) |
-| M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
+| M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32); tick recording, daily backup, price-band and margin checks and audit trail (PRs #35 to #39, deployed); D9 exit safety (PR #44, on `main`, not deployed). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
+| Dashboard (ADR-0024) | v1 merged (PRs #42, #45, #46); not deployed. Needs the `dashboard` DB login role first | [dashboard.md](dashboard.md) |
 | M5 Production readiness | Not started | |
 | M6 Paper trading and broker execution acceptance | Not started; paper gate is 8 weeks and 60 trades per strategy | |
 | M7 Small live | Not started; needs Raj's explicit yes | |
@@ -41,13 +42,14 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | Recording is on from PR 35 (decided 13 Dec) | Run the first-real-data steps |
 | Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
 | Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
-| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
-| D3 and D4 | Paper fills refuse beyond price bands; paper 1x margin check | `broker/` paper broker | Raj's yes (P6) | Small follow-up PR |
+| Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT are done) | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
+| D3 and D4 | Done (PR #37): paper fills refuse beyond price bands, paper 1x margin check | `broker/` paper broker | | Closed |
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
 | Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
-| Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deploy, then check file size and disk after day 1 and update docs/deploy.md |
-| Backups and WAL | Daily dump timer active (878 MB dump; disk 60 GB with about 36 GB free on 13 Dec, so a restore test now fits); no WAL archiving; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
+| Deploy PR 44 and the dashboard | On `main`, not on the server. Dashboard also needs the `dashboard` DB login and migration 0006 | `deploy/`, [dashboard.md](dashboard.md) | After Monday 14 Dec's close | Follow deploy.md; never during market hours |
+| Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deployed (34433d7); check file size and disk after day 1 and update docs/deploy.md |
+| Backups and WAL | Daily dump timer active on the server (PR #36; 878 MB dump; disk 60 GB with about 36 GB free on 13 Dec, so a restore test now fits); no WAL archiving; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
 | Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
 | M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
 | M6, M7, M8 | Paper gate, Kite order adapter, small live, ops console | | M5; Raj's explicit yes for live | Not started |
@@ -84,11 +86,15 @@ NSE downloads: `www.nseindia.com` refuses cloud addresses (HTTP 403, do not work
 `nsearchives.nseindia.com` works from the VPS. Kite keys and the daily token are in place on
 the server; they never go in chat or git.
 
+## Kite login and the daily schedule
+
+The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri). Raj logs in once a day with `Kite-Login.cmd` on his PC (a local helper, not in the repository) between 08:35 and 08:45. Do not log in before about 08:35: the instrument list may be stale. The token counts only if written after 06:00 IST that day. The login triggers instruments-sync and the previous session's candle backfill; the engine builds its universe at 09:00.
+
 ## Next steps, in order
 
 See "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
 
-1. Run the paper engine daily; review each day's reconciliation and events.
+1. After Monday 14 Dec's close, deploy `main` (PR 44, dashboard); then run the paper engine daily; review each day's reconciliation and events.
 2. Load compliance history; run `algot data compliance-coverage`; finish the M2 gate.
 3. Fix the research period; run `algot backtest research` for ORB, then the one-shot holdout only
    if the walk-forward gate passes. If ORB fails, VWAP pullback inside the 12-week research budget,
@@ -137,8 +143,9 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0021 | Paper trading through a PaperBroker; no Kite order adapter in M4 (M4) |
 | 0022 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
 | 0023 | Scheduled daily paper session, operator commands via `commands`, breakers, reconciliation, restart from the database (M4c) |
+| 0024 | Read-only dashboard as its own process, SELECT-only `algot_dashboard` role, loopback only |
 
-Next new ADR: 0024.
+Next new ADR: 0025.
 
 ## Other references
 
