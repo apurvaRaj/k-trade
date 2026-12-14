@@ -62,6 +62,7 @@ def _wipe(conn: Connection) -> None:
         "index_membership",
         "corporate_actions",
         "market_halts",
+        "alerts_outbox",  # references events; engine tests alert on a weekday (Kite login)
         "events",
         "daily_ledger",
         "trading_calendar",

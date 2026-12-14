@@ -3,7 +3,9 @@
 The session owns the bar service and drives the OMS. It is the same code for live ticks, a
 replayed recording and synthetic ticks: only the feed and the clock differ (ADR-0008).
 
-Per closed minute (all instruments' bars for that minute):
+Per closed minute (all instruments' bars for that minute, evaluated once, only after the bar
+builder has closed the whole minute: a bar that one instrument's next-minute tick closes early
+waits in a buffer for the rest of its minute):
 
 1. Exits on the bar close, as in the backtester: flatten from ``session.flatten``, the
    strategy's time exit, or a target closed beyond.
@@ -85,6 +87,10 @@ CRITICAL_BREAKERS = frozenset(
     {"daily_loss", "mismatch", "unknown_order", "foreign_positions", "queue_overflow"}
 )
 BREAKER_CHECK_EVERY = timedelta(seconds=1)
+THIN_MINUTE_EVENT = "THIN_MINUTE"
+# A minute evaluated with fewer bars than this share of the universe (plus the index) raises
+# one WARNING alert a day; every minute's count is in SESSION_END either way.
+THIN_MINUTE_SHARE = 0.9
 
 
 class CommandRejected(Exception):
@@ -164,6 +170,35 @@ class _Open:
 
 
 @dataclass(slots=True)
+class MinuteAudit:
+    """How many instruments each evaluated minute had (day-end audit, SESSION_END)."""
+
+    expected: int
+    counts: dict[datetime, int] = field(default_factory=dict)
+    index_missing: int = 0
+    late_bars: int = 0  # bars for a minute already evaluated: not seen by strategies
+    thin_alerted: bool = False
+
+    def summary(self) -> dict[str, Any]:
+        values = sorted(self.counts.values())
+        thin = [v for v in values if v < self.expected * THIN_MINUTE_SHARE]
+        return {
+            "expected": self.expected,
+            "minutes": len(values),
+            "min": values[0] if values else 0,
+            "median": values[len(values) // 2] if values else 0,
+            "max": values[-1] if values else 0,
+            "full_minutes": sum(1 for v in values if v >= self.expected),
+            "thin_minutes": len(thin),
+            "index_missing": self.index_missing,
+            "late_bars": self.late_bars,
+            "per_minute": {
+                ts.astimezone(IST).strftime("%H:%M"): n for ts, n in sorted(self.counts.items())
+            },
+        }
+
+
+@dataclass(slots=True)
 class SessionStats:
     signals: int = 0
     approved: int = 0
@@ -216,6 +251,8 @@ class TradingSession:
         self.last_tick_at: datetime | None = None
         self.stats = SessionStats()
         self._done_minutes: set[datetime] = set()
+        self._pending: dict[datetime, dict[int, Bar]] = defaultdict(dict)
+        self.audit = MinuteAudit(len(universe.members) + (1 if index_token else 0))
         self._flattened = False
         self._escalated = False
         self._blocked_reason: str | None = None
@@ -267,6 +304,7 @@ class TradingSession:
 
     async def finish(self) -> dict[str, Any]:
         await self.on_clock()
+        await self._on_bars([], flush=True)  # any minute still buffered is evaluated now
         await self.oms.sync()
         summary = {
             "day": self.plan.day.isoformat(),
@@ -275,6 +313,8 @@ class TradingSession:
             "rejected": dict(self.stats.rejected),
             "exits": dict(self.stats.exits),
             "open_positions": len(self.open),
+            "evaluation": self.audit.summary(),
+            "skips": {f"{s.family}:{s.side.value}": dict(s.skips) for s in self.strategies},
         }
         with self.db.begin() as conn:
             self._ledger(conn)
@@ -329,23 +369,56 @@ class TradingSession:
 
     # ================================================================ bar close
 
-    async def _on_bars(self, bars: Sequence[LiveBar]) -> None:
-        by_minute: dict[datetime, dict[int, Bar]] = defaultdict(dict)
+    async def _on_bars(self, bars: Sequence[LiveBar], *, flush: bool = False) -> None:
+        """Buffer bars by minute; evaluate each minute once, in order, when it is closed.
+
+        The bar builder hands out a bar as soon as that instrument's first tick of the next
+        minute arrives, so the bars of one minute come out over the close delay, mixed with
+        the next minute's. A minute is evaluated only when the builder has closed it for every
+        instrument (``closed_through``), with all of its bars together. ``flush`` evaluates
+        every buffered minute (day end)."""
         for b in bars:
-            by_minute[b.ts][b.instrument_token] = _to_domain(b)
-        for ts in sorted(by_minute):
-            if ts in self._done_minutes:
+            if b.ts in self._done_minutes:
+                self.audit.late_bars += 1
                 continue
-            self._done_minutes.add(ts)
-            minute = by_minute[ts]
-            index_bar = minute.pop(self.index_token, None) if self.index_token else None
-            ist = ts.astimezone(IST)
-            await self._exits_on_close(ist, minute)
-            proposals: list[EntryProposal] = []
-            for s in self.strategies:
-                proposals.extend(s.on_bar_close(ist, minute, index_bar))
-            if proposals:
-                await self._entries(proposals)
+            self._pending[b.ts][b.instrument_token] = _to_domain(b)
+        closed = self.bars.builder.closed_through
+        for ts in sorted(self._pending):
+            if not flush and (closed is None or ts > closed):
+                break
+            await self._evaluate(ts, self._pending.pop(ts))
+
+    async def _evaluate(self, ts: datetime, minute: dict[int, Bar]) -> None:
+        self._done_minutes.add(ts)
+        self.audit.counts[ts] = len(minute)
+        index_bar = minute.pop(self.index_token, None) if self.index_token else None
+        if self.index_token and index_bar is None:
+            self.audit.index_missing += 1
+        ist = ts.astimezone(IST)
+        self._check_thin(ist, self.audit.counts[ts])
+        await self._exits_on_close(ist, minute)
+        proposals: list[EntryProposal] = []
+        for s in self.strategies:
+            proposals.extend(s.on_bar_close(ist, minute, index_bar))
+        if proposals:
+            await self._entries(proposals)
+
+    def _check_thin(self, ts: datetime, n: int) -> None:
+        audit = self.audit
+        if audit.thin_alerted or n >= audit.expected * THIN_MINUTE_SHARE:
+            return
+        audit.thin_alerted = True
+        with self.db.begin() as conn:
+            self._control_event(
+                conn,
+                THIN_MINUTE_EVENT,
+                {"minute": ts.isoformat(), "bars": n, "expected": audit.expected},
+                severity="WARNING",
+                body=(
+                    f"Minute {ts:%H:%M} was evaluated with {n} of {audit.expected} instruments; "
+                    "strategies may be skipping stocks (alerted once a day)"
+                ),
+            )
 
     async def _exits_on_close(self, ts: datetime, bars: Mapping[int, Bar]) -> None:
         close_t = (ts + timedelta(minutes=1)).timetz().replace(tzinfo=None)

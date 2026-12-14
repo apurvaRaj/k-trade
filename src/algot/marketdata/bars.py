@@ -172,6 +172,14 @@ class BarBuilder:
             self._gaps[-1] = (start, max(at, start))
 
     @property
+    def closed_through(self) -> datetime | None:
+        """The last minute whose bars are all closed (its end plus the close delay passed).
+
+        A bar for an earlier minute can still come out of ``on_tick`` (a synthetic no-trade
+        bar), but no ordinary bar for a minute at or before this one is open any more."""
+        return self._closed_through
+
+    @property
     def gaps(self) -> list[tuple[datetime, datetime | None]]:
         return list(self._gaps)
 
