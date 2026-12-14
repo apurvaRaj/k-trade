@@ -1,6 +1,6 @@
 # Handover
 
-Status of AlgoT as of **14 Dec 2026** (`main` f71a626; the server runs 34433d7), for a Claude session (or person) picking
+Status of AlgoT as of **14 Dec 2026** (`main` 3e6aabc; the server runs 34433d7 plus e96a953 cherry-picked), for a Claude session (or person) picking
 up the work. Read [CLAUDE.md](../CLAUDE.md) first: hard rules, stack, commands, PR process, and
 the status table with decisions and next steps. This file adds the milestone detail, open
 questions and the ADR index. Where this file and the code differ, the code and ADRs win.
@@ -11,10 +11,33 @@ The approved architecture (v2.1 plus the v2.1.1 addendum) and the research spec 
 v1.1 and v1.2 approved 13 Dec 2026) define a long/short MIS intraday system on NSE F&O cash
 stocks via Zerodha Kite. M1 to M4c, the D9 exit-safety work and the read-only dashboard (v1) are built and merged. About 65 million one-minute Kite bars
 (280 symbols, 3 Jun 2024 to 11 Dec 2026) are loaded on a Mumbai VPS that runs the scheduled
-**paper** engine; its first live day is Mon 14 Dec 2026. The server runs 34433d7; exit safety (PR 44) and the dashboard are on `main` but **not installed, and nothing is installed before Monday 14 Dec's close**. **No strategy has been tested on real
+**paper** engine; its first live day is Mon 14 Dec 2026. The server runs 34433d7 with the engine fix of PR 50 (e96a953) cherry-picked and restarted at 1:20 PM IST on 14 Dec (as reported, not verifiable from the repository). Exit safety (PR 44), the dashboard and migration 0006 are on `main` but **not installed**: they are reviewed after the 14 Dec close and Mona is asked before they are installed. **No strategy has been tested on real
 data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded only for about
 8 to 14 Dec 2026 and the gate fails closed. **No code can place a real order.** Server details:
 [deploy.md](deploy.md).
+
+## 14 Dec 2026 incident: 0 signals (fixed in PR 50)
+
+- **What happened.** On the first live paper day the engine evaluated only the first few stocks
+  each minute (about 11 of 180) and every stock was skipped as `or_incomplete`, so there were 0
+  signals. The bar builder hands out an instrument's bar when that instrument's first tick of
+  the next minute arrives, and `TradingSession` evaluated the minute on that first partial
+  batch and dropped the later bars.
+- **Fix.** PR 50 (commit e96a953): bars are buffered per minute and a minute is evaluated once,
+  in order, only when `BarBuilder.closed_through` says it is closed. SESSION_END now records
+  instruments evaluated per minute, per-strategy skip counts, index-missing minutes and late
+  bars, and the first minute under 90% of the universe raises one `THIN_MINUTE` warning a day.
+- **Lessons.** Synthetic replays that start ticks at :05 hid this. Tests must feed messy real
+  minute boundaries. Check the instruments-per-minute record in the day-end event every day.
+- **Server state.** The server has e96a953 cherry-picked onto 34433d7 and was restarted at
+  1:20 PM IST on 14 Dec (as reported; check with `git log` and `docker compose ps` on the
+  server). Full `main` is **not** installed (PR 44 exit pricing, dashboard, migration 0006). It
+  is reviewed after the close and Mona is asked before installing.
+- **Other facts from 14 Dec.** VWAP pullback signals were rejected by the cost rule (stops 0.3
+  to 0.7% of price against about 1.0 to 1.5% needed). A paper fill and a real fill may differ
+  slightly. 14 Dec was only a partial paper day; the first full day is Tue 15 Dec.
+- **Still untested:** profit-target exits, the 14:50 and 15:10 timed exits, backup restore,
+  Telegram alerts, the 08:30 auto start.
 
 ## Milestones
 
@@ -47,7 +70,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
 | Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
-| Deploy PR 44 and the dashboard | On `main`, not on the server. Dashboard also needs the `dashboard` DB login and migration 0006 | `deploy/`, [dashboard.md](dashboard.md) | After Monday 14 Dec's close | Follow deploy.md; never during market hours |
+| Deploy PR 44 and the dashboard | On `main`, not on the server (which has only e96a953 on top of 34433d7). Dashboard also needs the `dashboard` DB login and migration 0006 | `deploy/`, [dashboard.md](dashboard.md) | Review after the 14 Dec close; ask Mona first | Follow deploy.md; never during market hours; reconcile the cherry-pick first |
 | Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deployed (34433d7); check file size and disk after day 1 and update docs/deploy.md |
 | Backups and WAL | Daily dump timer active on the server (PR #36; 878 MB dump; disk 60 GB with about 36 GB free on 13 Dec, so a restore test now fits); no WAL archiving; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
 | Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
@@ -94,7 +117,7 @@ The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri). Raj logs in once
 
 See "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
 
-1. After Monday 14 Dec's close, deploy `main` (PR 44, dashboard); then run the paper engine daily; review each day's reconciliation and events.
+1. Run the paper engine daily (first full day Tue 15 Dec) and read each day's reconciliation, events and instruments-per-minute record. Review `main` (PR 44, dashboard, migration 0006) after the 14 Dec close and install it only after asking Mona.
 2. Load compliance history; run `algot data compliance-coverage`; finish the M2 gate.
 3. Fix the research period; run `algot backtest research` for ORB, then the one-shot holdout only
    if the walk-forward gate passes. If ORB fails, VWAP pullback inside the 12-week research budget,
