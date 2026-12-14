@@ -9,6 +9,7 @@ Never selects ``broker_sessions``.
 from __future__ import annotations
 
 import logging
+import shutil
 from collections.abc import Callable
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -194,8 +195,34 @@ def _kite_login(conn: Connection, day: date, now: datetime) -> Section:
     return {"state": state, **row}
 
 
-def snapshot(db: Engine, day: date, now: datetime, venture_stop: Decimal) -> dict[str, Section]:
-    """All sections for one day. Each runs in its own read-only transaction."""
+def disk_usage(paths: tuple[str, ...]) -> Section:
+    """Free space of each path, from the host the dashboard runs on (not the database)."""
+    rows: list[dict[str, Any]] = []
+    for path in paths:
+        try:
+            total, used, free = shutil.disk_usage(path)
+        except OSError as exc:
+            rows.append({"path": path, "error": type(exc).__name__})
+            continue
+        rows.append(
+            {
+                "path": path,
+                "free_gb": round(free / 1e9, 1),
+                "used_pct": round(100 * used / total, 1) if total else None,
+                "total_gb": round(total / 1e9, 1),
+            }
+        )
+    return {"volumes": rows}
+
+
+def snapshot(
+    db: Engine,
+    day: date,
+    now: datetime,
+    venture_stop: Decimal,
+    disk_paths: tuple[str, ...] = ("/",),
+) -> dict[str, Section]:
+    """All sections for one day. Each DB section runs in its own read-only transaction."""
     sections: dict[str, Callable[[Connection], Section]] = {
         "status": lambda c: _status(c, day, now),
         "universe": lambda c: _universe(c, day, now),
@@ -214,4 +241,5 @@ def snapshot(db: Engine, day: date, now: datetime, venture_stop: Decimal) -> dic
         except Exception as exc:
             log.warning("dashboard: section %s failed: %s", name, type(exc).__name__)
             out[name] = {"error": type(exc).__name__}
+    out["disk"] = disk_usage(disk_paths)
     return out

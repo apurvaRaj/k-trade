@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from algot.settings import ConfigError, Settings
@@ -23,6 +24,12 @@ def add_parser(sub: Any, common: Callable[[argparse.ArgumentParser], None]) -> N
     common(serve)
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8080)
+    serve.add_argument("--disk-path", action="append", default=None, help="repeatable; default /")
+    exp = dash_sub.add_parser("export", help="write static HTML for the last trading days")
+    common(exp)
+    exp.add_argument("--out", type=Path, required=True, help="folder to write into")
+    exp.add_argument("--days", type=int, default=10)
+    exp.add_argument("--disk-path", action="append", default=None, help="repeatable; default /")
 
 
 def run(args: argparse.Namespace, settings: Settings) -> int:
@@ -38,4 +45,23 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     db = create_db_engine(settings.require_database_url())
     app = create_app(db, settings.config.capital.venture_stop_inr)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    return 0
+
+
+def _export(args: argparse.Namespace, settings: Settings, disks: tuple[str, ...]) -> int:
+    from algot.clock import IST, WallClock
+    from algot.dashboard.export import export
+    from algot.persistence.db import create_db_engine
+
+    now = WallClock().now()
+    written = export(
+        create_db_engine(settings.require_database_url()),
+        args.out,
+        today=now.astimezone(IST).date(),
+        now=now,
+        days=args.days,
+        venture_stop=settings.config.capital.venture_stop_inr,
+        disk_paths=disks,
+    )
+    print(f"wrote {len(written)} files to {args.out}")
     return 0

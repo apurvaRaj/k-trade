@@ -37,6 +37,32 @@ CREATE ROLE dashboard LOGIN PASSWORD '...' IN ROLE algot_dashboard;  -- type the
 Each section loads on its own: if one fails it shows "unavailable" and the rest still render.
 "Venture stop used" is running costs minus the cumulative estimated net P&L, floored at zero.
 
-## Not yet (PR 3)
+## Disk
 
-Disk space, the static end-of-day export for when the server is off, and the compose service.
+The page shows free space for each `--disk-path` (default `/`) on the machine running it.
+Inside the container that is the host's disk.
+
+## When the server is off (static export)
+
+```bash
+uv run algot dashboard export --env paper --out /srv/algot/dashboard --days 10
+```
+
+Writes `index.html` and one `YYYY-MM-DD.html` per recent trading day, from the same queries.
+Run it after the close (for example from the end-of-day routine) and copy the folder to S3 or
+your laptop; open the files from disk. Nothing in the export needs the server. Not scheduled
+yet: add it to the deploy timers once you want it.
+
+## Running it in Docker
+
+```bash
+# once, in psql as the database owner: create the login (type the password yourself)
+#   CREATE ROLE dashboard LOGIN PASSWORD '...' IN ROLE algot_dashboard;
+sudo ALGOT_DASHBOARD_DB_PASSWORD=... docker compose -f deploy/docker-compose.yml \
+  --profile dashboard up -d --build dashboard
+ssh -L 8080:127.0.0.1:8080 <server>      # then open http://127.0.0.1:8080
+```
+
+The `dashboard` service uses host networking so it listens on the server's loopback only,
+runs with a read-only filesystem, no capabilities and 256 MB, and has no Kite key, token or
+engine credentials. It is off unless you pass `--profile dashboard`.

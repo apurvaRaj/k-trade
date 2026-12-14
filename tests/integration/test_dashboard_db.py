@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
 from algot.dashboard.app import create_app
+from algot.dashboard.export import export
 from algot.dashboard.queries import snapshot
 
 pytestmark = pytest.mark.db
@@ -98,3 +100,15 @@ def test_dashboard_role_can_read_every_table_the_queries_use(migrated_db: Engine
             "trading_calendar",
         ):
             conn.execute(text(f"SELECT 1 FROM {table} LIMIT 1"))
+
+
+def test_export_writes_static_pages_for_trading_days(migrated_db: Engine, tmp_path: Path) -> None:
+    _seed(migrated_db)
+    written = export(migrated_db, tmp_path, today=DAY, now=NOW, days=3, venture_stop=Decimal(25000))
+    names = sorted(p.name for p in written)
+    assert "index.html" in names
+    assert "2026-12-14.html" in names
+    page = (tmp_path / "2026-12-14.html").read_text(encoding="utf-8")
+    assert "Static snapshot" in page
+    assert "Disk" in page
+    assert "2026-12-14.html" in (tmp_path / "index.html").read_text(encoding="utf-8")

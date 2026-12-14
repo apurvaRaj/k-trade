@@ -87,3 +87,18 @@ def test_engine_mounts_data_folder_read_write_for_tick_recordings() -> None:
     from algot.settings import MarketDataConfig
 
     assert CONTAINER_ROOT / MarketDataConfig().data_dir == Path("/app/var/data")
+
+
+def test_dashboard_service_is_read_only_off_by_default_and_not_the_engine_user() -> None:
+    dash = _services()["dashboard"]
+    assert dash["profiles"] == ["dashboard"]  # `up` does not start it
+    assert dash.get("ports") is None  # host networking on loopback, nothing published
+    assert dash["network_mode"] == "host"
+    assert dash["read_only"] is True
+    assert dash["command"][:2] == ["dashboard", "serve"]
+    assert dash["command"][dash["command"].index("--host") + 1] == "127.0.0.1"
+    url = dash["environment"]["ALGOT_DATABASE_URL"]
+    assert url.startswith("postgresql://dashboard:")  # its own login, not algot
+    assert ":?" not in url  # a required variable would break every compose command
+    assert not _env_files(dash)  # no Kite key or token files
+    assert not [v for v in dash.get("volumes", [])]

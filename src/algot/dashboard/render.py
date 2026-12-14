@@ -19,8 +19,18 @@ TITLES = {
     "positions_orders": "Positions and orders",
     "incidents": "Incidents, alerts, reconciliation",
     "data_health": "Data and recording health",
+    "disk": "Disk (host running the dashboard)",
 }
-ORDER = ("status", "kite_login", "pnl", "universe", "positions_orders", "incidents", "data_health")
+ORDER = (
+    "status",
+    "kite_login",
+    "pnl",
+    "universe",
+    "positions_orders",
+    "incidents",
+    "data_health",
+    "disk",
+)
 
 CSS = (
     "body{font:14px system-ui,sans-serif;margin:1.2rem auto;max-width:1100px;padding:0 1rem}"
@@ -135,6 +145,10 @@ def _data(s: Section) -> str:
     )
 
 
+def _disk(s: Section) -> str:
+    return table(s["volumes"], "no path configured")
+
+
 RENDER = {
     "status": _status,
     "kite_login": _kite,
@@ -143,15 +157,17 @@ RENDER = {
     "positions_orders": _positions_orders,
     "incidents": _incidents,
     "data_health": _data,
+    "disk": _disk,
 }
 
 
-def page(day: date, now: datetime, sections: dict[str, Section]) -> str:
+def page(day: date, now: datetime, sections: dict[str, Section], *, static: bool = False) -> str:
     parts = [
         f"<!doctype html><meta charset=utf-8><title>AlgoT {day}</title><style>{CSS}</style>",
         f"<h1>AlgoT dashboard, {day:%a %d %b %Y}</h1>",
         f'<p class="muted">Read only. Generated {escape(fmt(now))} IST. '
-        "Control stays in Telegram and the CLI.</p>",
+        + ("Static snapshot: shows the database as it was when generated. " if static else "")
+        + "Control stays in Telegram and the CLI.</p>",
     ]
     for name in ORDER:
         section = sections[name]
