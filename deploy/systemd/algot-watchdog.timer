@@ -1,0 +1,10 @@
+[Unit]
+Description=AlgoT host watchdog every 5 minutes, 08:40 to 16:55 IST, Monday to Friday
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 08:40..59/5:00 Asia/Kolkata
+OnCalendar=Mon..Fri *-*-* 09..16:00/5:00 Asia/Kolkata
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
