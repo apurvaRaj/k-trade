@@ -20,7 +20,12 @@ deliberately not here. Ask Raj or read the AWS console.
 - systemd (`deploy/systemd/install.sh`): `algot-preopen-nse.timer` runs `deploy/preopen.sh
   --nse` at 08:35 IST; `algot-preopen-kite.path` runs `preopen.sh --kite` when the token file
   changes. Both are installed and active. `algot-backup-db.timer` (new, added by `install.sh`)
-  runs `deploy/backup-db.sh` at 16:00 IST (see "Backups").
+  runs `deploy/backup-db.sh` at 16:00 IST (see "Backups"); on success it starts
+  `algot-backup-offsite.service` (copy to S3, [backups.md](backups.md)). `algot-watchdog.timer`
+  checks the engine, the Kite login, disk and backups every 5 minutes in market hours, and every
+  unit alerts by Telegram when it fails (`algot-notify@.service`, [alerts.md](alerts.md)).
+  These three are added by this version's `install.sh` and are not on the server until it is
+  deployed.
 - Convenience wrappers `ktrade-jobs`, `ktrade-login`, `ktrade-keys` in `/usr/local/bin` on the
   server and scripts in `~/backfill` are **not in the repository**. `ktrade-jobs` is
   `sudo ALGOT_HOST_DIR=/srv/algot docker compose run --rm jobs "$@"`, `ktrade-login` is `jobs kite login --env paper
@@ -40,7 +45,10 @@ deliberately not here. Ask Raj or read the AWS console.
 
 Log in by 08:45. A login after 09:00 can build the universe before the Kite part has loaded the
 previous session's candles (docs/oms.md point 18b). Failed pre-open steps show only in the
-journal (`journalctl -u algot-preopen-nse`); `compliance-coverage` exits 1 while evidence is missing.
+journal (`journalctl -u algot-preopen-nse`) and, once `telegram.env` is set and this version is
+installed, by Telegram (OnFailure); `compliance-coverage` exits 1 while evidence is missing.
+The watchdog sends CRITICAL "No Kite login today" at 08:50 and a "Ready" message when all is
+fine; no "Ready" by about 08:55 means the server did not start ([alerts.md](alerts.md)).
 
 ## Deploying a new version
 
@@ -67,11 +75,14 @@ Do not deploy during market hours. The server is on 34433d7 with e96a953 (the PR
   does not block writers and is independent of the engine, so a failure cannot stop trading; it
   only fails its own unit: `journalctl -u algot-backup-db`. Same for paper and live.
 - Measured 13 Dec 2026: database 14 GB, one full dump 878 MB, disk 60 GB with about 36 GB free. A **restore test needs about 14 GB** and now fits on this disk; run it once into a scratch database and drop that database afterwards. It has still not been done.
-- Dumps are on the same disk (60 GB) as the database. Copy them off the instance (S3 or similar)
-  before relying on them; that is not set up yet and needs Raj's choice of bucket.
-- **Restore** (to a scratch database first): `sudo docker compose -f deploy/docker-compose.yml
-  exec -T postgres sh -c 'createdb -U algot restore_test && pg_restore -U algot -d restore_test'
-  < /srv/algot/backups/algot-<time>.dump`.
+- Dumps are on the same disk (60 GB) as the database. `deploy/backup-offsite.sh` copies each
+  new dump to S3 in Mumbai with an instance role that cannot delete (ADR-0025); it needs the
+  one-time AWS setup and `/srv/algot/backup-offsite.env` in [backups.md](backups.md). Until then
+  it exits 3 and does nothing. Each dump now also writes `algot-<time>.roles.sql` (roles, no
+  passwords) for a restore on a fresh server.
+- **Restore drill:** `sudo ALGOT_HOST_DIR=/srv/algot deploy/restore-test.sh [--from-s3]`
+  restores into a throwaway container (never the live database), checks the revision and row
+  counts and cleans up; after the close only. Full recovery steps: [backups.md](backups.md).
 - **Container logs:** `postgres` and `engine` use Docker's json-file driver with `max-size 50m`
   and `max-file 3` (about 150 MB each at most). Recreating the containers (`up -d`) applies it and **drops the old container's log**: before the first `up -d` after this change run `sudo docker logs algot-engine-1 > /srv/algot/engine-before-rotation.log 2>&1` (same for `algot-postgres-1`).
   The engine's own audit trail is the database, which the dump covers. Engine logs are also written to `/srv/algot/logs`.

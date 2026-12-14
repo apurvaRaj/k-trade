@@ -5,6 +5,7 @@ Description=AlgoT pre-open NSE data (deploy/preopen.sh --nse)
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
+OnFailure=algot-notify@%n.service
 
 [Service]
 Type=oneshot

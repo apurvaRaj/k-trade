@@ -1,0 +1,18 @@
+{
+  "Rules": [
+    {
+      "ID": "algot-db-dumps",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "db/"},
+      "Expiration": {"Days": 30},
+      "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+      "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 2}
+    },
+    {
+      "ID": "remove-expired-delete-markers",
+      "Status": "Enabled",
+      "Filter": {"Prefix": "db/"},
+      "Expiration": {"ExpiredObjectDeleteMarker": true}
+    }
+  ]
+}

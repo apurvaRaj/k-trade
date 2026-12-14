@@ -74,6 +74,8 @@ Where things live:
 | [docs/deploy.md](docs/deploy.md) | The Mumbai VPS, daily schedule, pre-open routine, deploy steps, limits |
 | [docs/oms.md](docs/oms.md) | M4: OMS, paper broker, runtime risk, paper engine operations, points to confirm |
 | [docs/dashboard.md](docs/dashboard.md) | Read-only dashboard: run it, its DB role, sections (ADR-0024) |
+| [docs/alerts.md](docs/alerts.md) | Telegram alerts (engine and host watchdog), phone commands, bot setup (ADR-0025) |
+| [docs/backups.md](docs/backups.md) | Off-server copy to S3 Mumbai, AWS setup, restore drill, recovery on a new server (ADR-0025) |
 
 ## Current status (14 Dec 2026, `main` 3e6aabc; the server runs 34433d7 plus e96a953 cherry-picked)
 
@@ -93,7 +95,8 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (docs/oms.md point 16; A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are now tested). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
 | PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
 | PENDING | `research.data_start`, `research.d_end`, `research.vps_monthly_inr` in `config/backtest.yaml` (all null); ORB then VWAP research; one-shot holdout |
-| PENDING | Telegram delivery, WAL archiving and a restore test (the daily dump exists), copying dumps off the server, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
+| COMPLETED, NOT DEPLOYED | Telegram alerts, host watchdog, failure hooks, phone kill switch; S3 off-server copy and restore drill (ADR-0025, docs/alerts.md, docs/backups.md). Need Raj's bot, AWS bucket and role, then a deploy after a close |
+| PENDING | Telegram bot and AWS setup (above), the first restore drill, WAL archiving, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | Nifty 500 point-in-time membership has no source |
 | KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
@@ -119,7 +122,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
 | Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Recording decided 13 Dec:** Mona Lisa: "everything should be recorded and auditable", and answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?", so `paper.record_ticks` is true in `config/base.yaml` (merging PR 35 switches it on without Zerodha's confirmation). **Still open:** whether it drops the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days); keep them in M5 until Raj says |
 | Read-only dashboard, built as ADR-0024 (no buttons; kill, pause and flatten stay in Telegram and `algot ops`) | Control console | Smaller risk surface; separate process and SELECT-only role |
-| Telegram was discussed, not decided | | |
+| Telegram alerts, off-server backups (S3 Mumbai) and a restore test approved 14 Dec 2026 (ADR-0025); phone commands limited to kill, flatten, pause, status | All commands from the phone | Risk-raising commands (resume, unblock) stay on the server's CLI |
 
 ## Immediate next steps
 
@@ -144,8 +147,12 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
   `/content/fo/BhavCopy_NSE_FO_0_0_0_<yyyymmdd>_F_0000.csv.zip`, symbol changes
   `/content/equities/symbolchange.csv`. URL builders: `marketdata/compliance/fetch.py`,
   `marketdata/fo_membership.py`, `marketdata/symbol_changes.py`.
-- **Telegram**: sender in `alerts/sender.py` (needs `ALGOT_TELEGRAM_BOT_TOKEN` and
-  `alerts.telegram_chat_id`; neither is set, so alerts go to the engine log).
+- **Telegram** (docs/alerts.md): engine sender `alerts/sender.py`, phone commands
+  `engine/telegram_ops.py`, host scripts `deploy/notify.sh` and `deploy/watchdog.sh`. All read
+  `ALGOT_TELEGRAM_BOT_TOKEN` and `ALGOT_TELEGRAM_CHAT_ID` from `/srv/algot/telegram.env`; not set
+  yet, so alerts go to the engine log and the journal.
+- **AWS S3** (docs/backups.md): off-server dump copies in ap-south-1 through the EC2 instance
+  role (no keys on the server); bucket and role not created yet.
 - **PostgreSQL** (31 tables in `persistence/models.py`): market data (`instruments`,
   `candles_1m` monthly partitions, `trading_calendar`, `fo_membership`, `corporate_actions`,
   `hist_downloads`, `symbol_changes`, `market_halts`, `index_membership`), compliance (`compliance_files`, `fo_ban_entries`,
@@ -186,7 +193,9 @@ config/           base.yaml + backtest/paper/live.yaml (no secrets)
 tests/            unit/, integration/ (real PostgreSQL), contract/, fixtures/
 scripts/          check_traceability.py
 deploy/           Dockerfile, docker-compose.yml, preopen.sh (pre-open data routine),
-                  systemd/ (08:35 NSE timer, token-file watcher, install.sh), test-engine-kite.sh
+                  backup-db.sh, backup-offsite.sh, restore-test.sh, notify.sh, watchdog.sh,
+                  aws/ (IAM and bucket JSON), systemd/ (timers, watchers, failure alerts,
+                  install.sh), test-engine-kite.sh
 docs/             HANDOVER.md, deploy.md, oms.md, marketdata.md, backtest.md, compliance.md,
                   adr/, architecture/, research/ (spec v1.0 frozen, v1.1, v1.2)
 ```
@@ -248,7 +257,8 @@ ALGOT_TEST_DATABASE_URL=postgresql://algot:algot@localhost:5432/algot_test \
 
 - Only from `ALGOT_*` environment variables (`.env.example` lists them:
   `ALGOT_DATABASE_URL`, `ALGOT_KITE_API_KEY`, `ALGOT_KITE_API_SECRET`,
-  `ALGOT_KITE_ACCESS_TOKEN`, `ALGOT_TELEGRAM_BOT_TOKEN`, `ALGOT_OPERATOR_API_TOKEN`).
+  `ALGOT_KITE_ACCESS_TOKEN`, `ALGOT_TELEGRAM_BOT_TOKEN`, `ALGOT_TELEGRAM_CHAT_ID`,
+  `ALGOT_OPERATOR_API_TOKEN`).
   On the VPS they live in a root-only env file.
 - The settings loader refuses secret-like keys in YAML; the log filter redacts secrets.
 - Never ask Raj to paste a key or token in chat. Kite keys reach a session only through the

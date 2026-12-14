@@ -69,11 +69,11 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | D3 and D4 | Done (PR #37): paper fills refuse beyond price bands, paper 1x margin check | `broker/` paper broker | | Closed |
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Engine waits for the Kite part so a login after 09:00 does not start on incomplete data | `engine/daily.py`, `deploy/preopen.sh` | | Marker row or file written by `preopen.sh --kite` |
-| Failed-step alert (18a) | A failed pre-open step raises an alert, not only a journal line | `deploy/preopen.sh`, `alerts/` | Telegram | Call the alert outbox on failure |
+| Failed-step alert (18a) | Built (ADR-0025): every pre-open, backup and off-server unit has `OnFailure=algot-notify@%n.service` (Telegram from the host). Not on the server yet | `deploy/systemd/`, `deploy/notify.sh` | `telegram.env` | Install with the next deploy ([alerts.md](alerts.md)) |
 | Deploy PR 44 and the dashboard | On `main`, not on the server (which has only e96a953 on top of 34433d7). Dashboard also needs the `dashboard` DB login and migration 0006 | `deploy/`, [dashboard.md](dashboard.md) | Review after the 14 Dec close; ask Mona first | Follow deploy.md; never during market hours; reconcile the cherry-pick first |
 | Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deployed (34433d7); check file size and disk after day 1 and update docs/deploy.md |
-| Backups and WAL | Daily dump timer active on the server (PR #36; 878 MB dump; disk 60 GB with about 36 GB free on 13 Dec, so a restore test now fits); no WAL archiving; restore never tested (NFR-08) | `deploy/` | M5 | WAL archiving, nightly base backup, restore test |
-| Telegram | Bot token and chat id not set; delivery never tested | `alerts/sender.py`, `config/base.yaml` | Raj creates the bot | Set `ALGOT_TELEGRAM_BOT_TOKEN`, `alerts.telegram_chat_id`; send a test alert |
+| Backups and WAL | Daily dump timer active on the server (PR #36; 878 MB dump). Off-server copy to S3 Mumbai and a restore drill script are built (ADR-0025, [backups.md](backups.md)) but need Raj's one-time AWS setup and a deploy; restore never run yet; no WAL archiving (NFR-08) | `deploy/backup-offsite.sh`, `deploy/restore-test.sh`, `deploy/aws/` | Raj: bucket and instance role | AWS setup, then `restore-test.sh --from-s3` once after a close; WAL in M5 |
+| Telegram | Built (ADR-0025): engine alerts, host watchdog (engine down/hung, Kite login by 08:50, disk, backup), failure hooks, phone commands `/kill /flatten /pause /status`. Bot not created; nothing on the server yet | `engine/telegram_ops.py`, `deploy/notify.sh`, `deploy/watchdog.sh`, [alerts.md](alerts.md) | Raj creates the bot | Follow the setup in [alerts.md](alerts.md) after a close |
 | M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
 | M6, M7, M8 | Paper gate, Kite order adapter, small live, ops console | | M5; Raj's explicit yes for live | Not started |
 
@@ -167,8 +167,9 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0022 | Kite's 25-modification cap: soft cap 20, replace the stop (M4) |
 | 0023 | Scheduled daily paper session, operator commands via `commands`, breakers, reconciliation, restart from the database (M4c) |
 | 0024 | Read-only dashboard as its own process, SELECT-only `algot_dashboard` role, loopback only |
+| 0025 | Off-server backups in S3 Mumbai (instance role, no deletes); host watchdog and failure alerts; Telegram commands only kill, flatten, pause, status |
 
-Next new ADR: 0025.
+Next new ADR: 0026.
 
 ## Other references
 

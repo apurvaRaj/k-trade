@@ -15,6 +15,7 @@ FAKE_DOCKER = """#!/usr/bin/env bash
 # stand-in for `docker compose ... exec -T postgres <pg_dump|pg_restore>`
 case " $* " in
   *" pg_dump "*) [[ -n "${FAKE_FAIL:-}" ]] && exit 1; echo "PGDMP fake" ;;
+  *" pg_dumpall "*) [[ -n "${FAKE_ROLES_FAIL:-}" ]] && exit 1; echo "CREATE ROLE algot_engine;" ;;
   *" pg_restore "*) cat >/dev/null ;;
 esac
 """
@@ -51,6 +52,16 @@ def test_backup_writes_checksum_and_rotates(tmp_path: Path) -> None:
     assert not (backups / "algot-20260101T000000Z.dump.sha256").exists()
     assert not list(backups.glob("*.partial"))
     assert len(list(backups.glob("*.sha256"))) == 2
+    assert len(list(backups.glob("*.roles.sql"))) == 1  # only the new dump has one
+
+
+def test_roles_failure_does_not_fail_the_backup(tmp_path: Path) -> None:
+    res = _run(tmp_path, FAKE_ROLES_FAIL="1")
+    assert res.returncode == 0, res.stderr
+    assert "roles were not dumped" in res.stderr
+    backups = tmp_path / "backups"
+    assert len(list(backups.glob("algot-*.dump"))) == 1
+    assert not list(backups.glob("*.roles.sql*"))
 
 
 def test_failed_dump_deletes_nothing(tmp_path: Path) -> None:
