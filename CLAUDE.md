@@ -117,7 +117,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 ## Immediate next steps
 
 1. Mon 14 Dec: the server starts 08:30; Raj logs in 08:35 to 08:45; universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event.
-2. After the close: deploy `main` (docs/deploy.md), read the day's reconciliation.
+2. After the close: `main` 34433d7 is already deployed (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). **Do not merge or deploy PRs 38 and 40 before Monday 14 Dec's close.** Read the day's reconciliation.
 3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
 4. Build the planned M4 rows (point 16 in docs/oms.md); close D3 and D4 if Raj agrees.
 5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
