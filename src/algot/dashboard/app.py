@@ -17,6 +17,7 @@ from algot.dashboard import queries, render
 def create_app(
     db: Engine,
     venture_stop: Decimal,
+    disk_paths: tuple[str, ...] = ("/",),
     clock: Callable[[], datetime] | None = None,
 ) -> FastAPI:
     now = clock or WallClock().now
@@ -37,12 +38,12 @@ def create_app(
     @app.get("/", response_class=HTMLResponse)
     def index(day: str | None = None) -> str:
         d, t = _day(day), now()
-        return render.page(d, t, queries.snapshot(db, d, t, venture_stop))
+        return render.page(d, t, queries.snapshot(db, d, t, venture_stop, disk_paths))
 
     @app.get("/api/snapshot")
     def api_snapshot(day: str | None = None) -> JSONResponse:
         d, t = _day(day), now()
-        data = queries.snapshot(db, d, t, venture_stop)
+        data = queries.snapshot(db, d, t, venture_stop, disk_paths)
         return JSONResponse(content=_jsonable(data))
 
     return app

@@ -31,6 +31,14 @@ def test_serve_refuses_wildcard_hosts(host: str) -> None:
     settings = load_settings(
         "paper", CONFIG_DIR, environ={"ALGOT_DATABASE_URL": "postgresql://u:p@localhost/d"}
     )
-    args = argparse.Namespace(host=host, port=8080)
+    args = argparse.Namespace(dashboard_command="serve", host=host, port=8080, disk_path=None)
     with pytest.raises(ConfigError, match="all interfaces"):
         cli.run(args, settings)
+
+
+def test_disk_section_reports_free_space_and_bad_paths() -> None:
+    from algot.dashboard.queries import disk_usage
+
+    out = disk_usage(("/", "/no/such/path"))["volumes"]
+    assert out[0]["free_gb"] >= 0
+    assert out[1]["error"] == "FileNotFoundError"

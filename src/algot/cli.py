@@ -16,6 +16,7 @@ M2 commands (market data; see docs/marketdata.md):
 
 M8 command (read-only dashboard, ADR-0024):
   algot dashboard serve --env paper [--host 127.0.0.1] [--port 8080]
+  algot dashboard export --env paper --out DIR [--days 10]
 
 M4 commands (paper trading; see docs/oms.md):
   algot paper replay --env paper (--synthetic | --recording FILE --day DATE) [...]
