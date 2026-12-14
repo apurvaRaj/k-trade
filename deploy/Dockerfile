@@ -1,6 +1,6 @@
 # AlgoT engine image. Base images are pinned by digest (Dependabot bumps them).
 # python:3.12-slim-bookworm, digest checked 12 Dec 2026. Stay on 3.12 (see pyproject.toml).
-FROM python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM python:3.15-slim-bookworm@sha256:703fe652e2a2e47adbeaad9e7513221004a80f013c7c2e01a5ddccf2854c43cc
 
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
 
