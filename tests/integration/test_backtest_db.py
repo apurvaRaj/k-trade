@@ -378,3 +378,41 @@ def test_holdout_refused_and_run_fails_closed_without_compliance_evidence(
     explore = json.loads((out2 / "summary.json").read_text())
     assert explore["compliance"] == "estimate"
     assert "compliance_missing_ban" not in explore["excluded"]
+
+
+def test_daily_bars_scale_past_the_bind_parameter_limit(db: Engine) -> None:
+    """A full research period has more instrument-days than PostgreSQL's 65,535 bind
+    parameters; daily bars must not need one parameter per instrument-day (15 Dec 2026)."""
+    tokens = list(range(5_000, 5_040))
+    first, n_days = date(2023, 1, 2), 830  # 40 x 830 = 33,200 instrument-days
+    with db.begin() as conn:
+        ensure_partitions(conn, first, first + timedelta(days=n_days))
+        for t in tokens:
+            conn.execute(
+                text(
+                    "INSERT INTO instruments (instrument_token, exchange, tradingsymbol,"
+                    " instrument_type, segment, tick_size, lot_size, valid_from) VALUES"
+                    " (:t, 'NSE', :s, 'EQ', 'NSE', 0.05, 1, '2020-01-01')"
+                ),
+                {"t": t, "s": f"S{t}"},
+            )
+        # Two bars a day: 09:15 opens at 100 + day, 15:29 closes at 200 + day.
+        conn.execute(
+            text(
+                "INSERT INTO candles_1m (instrument_token, source, ts, open, high, low, close,"
+                " volume) SELECT t, 'kite_hist', (d + time '09:15') AT TIME ZONE 'Asia/Kolkata'"
+                " + m * interval '374 minutes', 100 + i + m, 300 + i, 50, 200 + i - (1 - m) * 50,"
+                " 10 FROM unnest(CAST(:toks AS bigint[])) AS t,"
+                " generate_series(0, :n - 1) AS i,"
+                " LATERAL (SELECT CAST(:first AS date) + i AS d) x,"
+                " generate_series(0, 1) AS m"
+            ),
+            {"toks": tokens, "n": n_days, "first": first},
+        )
+    ds = DbDataset(db, DAYS[0], DAYS[-1], tokens=tokens)
+    with db.connect() as conn:
+        daily = ds._load_daily(conn, first, first + timedelta(days=n_days))
+    assert sum(len(v) for v in daily.values()) == len(tokens) * n_days
+    bar = daily[tokens[0]][10]
+    assert bar.day == first + timedelta(days=10)
+    assert (bar.open, bar.close, bar.high, bar.low, bar.volume) == (110.0, 210.0, 310.0, 50.0, 20)
