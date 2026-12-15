@@ -430,14 +430,21 @@ def repull_stale(
 
 # ---------------------------------------------------------------- dataset hash
 
+HASH_BATCH_ROWS = 50_000
+
 
 def candle_data_hash(
     conn: Connection, tokens: Iterable[int], start: datetime, end: datetime, source: str = SOURCE
 ) -> tuple[str, int]:
-    """SHA-256 over the candle rows a run reads (stored in runs.data_hash). Returns (hash, rows)."""
+    """SHA-256 over the candle rows a run reads (stored in runs.data_hash). Returns (hash, rows).
+
+    Rows are streamed through a server-side cursor in batches: a full research period is
+    tens of millions of rows, and buffering them ran the server out of memory (15 Dec 2026).
+    Same rows, same order, so the hash is unchanged.
+    """
     t = table_of(Candle1m)
     h, n = hashlib.sha256(), 0
-    rows = conn.execute(
+    rows = conn.execution_options(stream_results=True, yield_per=HASH_BATCH_ROWS).execute(
         select(
             t.c.instrument_token,
             t.c.ts,

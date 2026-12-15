@@ -134,3 +134,12 @@ def test_watchdog_runs_through_market_hours_on_weekdays() -> None:
     timer = _unit("algot-watchdog.timer")
     assert "OnCalendar=Mon..Fri *-*-* 08:40..59/5:00 Asia/Kolkata" in timer
     assert "OnCalendar=Mon..Fri *-*-* 09..16:00/5:00 Asia/Kolkata" in timer
+
+
+def test_jobs_container_has_a_memory_cap() -> None:
+    """A research run once took 7 GB of the 8 GB server (15 Dec 2026); jobs are capped so
+    only the job's own container can be OOM-killed, never the engine or PostgreSQL."""
+    jobs = _services()["jobs"]
+    assert jobs["mem_limit"] == "3g"
+    assert jobs["memswap_limit"] == jobs["mem_limit"]
+    assert "mem_limit" not in _services()["engine"]
