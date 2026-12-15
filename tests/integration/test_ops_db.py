@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import httpx
@@ -30,6 +30,12 @@ from algot.settings import OmsConfig
 from tests.integration.test_oms_db import TOKEN, TS, Harness
 
 pytestmark = pytest.mark.db
+
+
+# Senders run "later" than any row's created time. The outbox's next_attempt_at defaults to
+# the database's now(), so a clock pinned near TS stopped seeing new rows once real time passed
+# it (CI on main failed from 15 Dec 2026).
+LATER = datetime(2100, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -81,7 +87,7 @@ def _row(db: Engine, alert_id: int) -> dict[str, object]:
 async def test_outbox_retries_with_backoff_then_sends(db: Engine) -> None:
     body = f"retry {uuid.uuid4()}"
     aid = _alert(db, body)
-    now = [TS + timedelta(days=1)]
+    now = [LATER + timedelta(days=1)]
     channel = Recorder(fail=2)
     sender = AlertSender(
         db, channel, now=lambda: now[0], backoff_seconds=5, max_attempts=5, batch=10_000
@@ -113,7 +119,7 @@ async def test_alert_exists_only_after_its_cause_commits(db: Engine) -> None:
     with pytest.raises(RuntimeError):
         cause_fails()
     channel = Recorder()
-    await AlertSender(db, channel, now=lambda: TS + timedelta(days=2), batch=10_000).send_due()
+    await AlertSender(db, channel, now=lambda: LATER + timedelta(days=2), batch=10_000).send_due()
     assert body not in channel.sent
 
 
@@ -121,7 +127,7 @@ async def test_alert_exists_only_after_its_cause_commits(db: Engine) -> None:
 async def test_broken_channel_fails_the_alert_not_the_engine(db: Engine) -> None:
     aid = _alert(db, f"broken {uuid.uuid4()}")
     channel = Recorder(fail=99, exc=ValueError)  # an unexpected error in the channel
-    now = [TS + timedelta(days=3)]
+    now = [LATER + timedelta(days=3)]
     sender = AlertSender(
         db, channel, now=lambda: now[0], max_attempts=2, backoff_seconds=1, batch=10_000
     )
