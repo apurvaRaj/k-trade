@@ -14,6 +14,14 @@ uv run algot dashboard serve --env paper                 # http://127.0.0.1:8080
 It refuses to bind to `0.0.0.0` or `::`. Bind to the Tailscale address to reach it over
 Tailscale. Network position is the only authentication in v1.
 
+## Look (15 Dec 2026)
+
+Dark ops-console style: a summary strip (engine run, Kite login, net P&L, venture-stop headroom,
+universe, open positions, disk), then the sections as cards. Still no JavaScript, no external
+fonts or assets, no buttons. Badge colours (`render.tone`) and the bar thresholds (venture stop
+amber at 50% used, red at 80%; disk amber at 75%, red at 90%) are visual only, not system limits.
+Previous and next day links are plain GET links and are left out of the static export.
+
 ## Database access
 
 Set `ALGOT_DATABASE_URL` to a login user that has been granted `algot_dashboard` (migration

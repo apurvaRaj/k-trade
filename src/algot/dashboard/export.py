@@ -50,9 +50,15 @@ def export(
     links = "".join(f'<li><a href="{d.isoformat()}.html">{d:%a %d %b %Y}</a></li>' for d in chosen)
     index = out_dir / "index.html"
     index.write_text(
-        f"<!doctype html><meta charset=utf-8><title>AlgoT history</title>"
-        f"<style>{render.CSS}</style><h1>AlgoT history</h1>"
-        f'<p class="muted">Static snapshots, newest first.</p><ul>{links}</ul>',
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f"<title>AlgoT history</title><style>{render.CSS}</style><body>"
+        f'<header class="top"><div class="wrap"><div class="brand">{render.MARK}AlgoT'
+        '<small>dashboard</small></div><div class="ro"><span class="dot"></span>Read only'
+        '</div></div></header><main class="wrap"><div class="head"><div>'
+        "<h1>AlgoT history</h1>"
+        '<p class="note">Static snapshots, newest first.</p></div></div>'
+        f'<ul class="days">{links}</ul></main></body></html>',
         encoding="utf-8",
     )
     written.append(index)
