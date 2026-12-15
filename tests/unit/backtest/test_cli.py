@@ -75,7 +75,22 @@ def test_research_synthetic(
     assert (Path(out["out"]) / "report.md").read_text().startswith("# M3 research report")
 
 
-def test_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def _without_research_dates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the CLI as if research.data_start and research.d_end were not set in config."""
+    real_run = bt_cli.run
+
+    def run(args: Any, settings: Any) -> int:
+        research = settings.config.research.model_copy(update={"data_start": None, "d_end": None})
+        config = settings.config.model_copy(update={"research": research})
+        return real_run(args, settings.model_copy(update={"config": config}))
+
+    monkeypatch.setattr(bt_cli, "run", run)
+
+
+def test_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _without_research_dates(monkeypatch)
     no_record = ["backtest", "run", "--env", "backtest", "--family", "orb", "--no-record"]
     assert main(no_record) == ExitCode.CONFIG_ERROR
     assert "--no-record" in capsys.readouterr().err

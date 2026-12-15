@@ -64,7 +64,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 |---|---|---|---|---|
 | M2 gate | Five recorded live sessions plus `eod`, adjustment spot check, completeness report | `marketdata/live.py`, `marketdata/completeness.py`, [marketdata.md](marketdata.md) | Recording is on from PR 35 (decided 13 Dec) | Run the first-real-data steps |
 | Historical compliance load | Ban, price bands, ASM/GSM before 8 Dec 2026; `compliance-coverage` | `marketdata/compliance/`, [compliance.md](compliance.md) | NSE pacing (about 490 fast downloads, then 403) | Load month by month with pauses; spot check dates |
-| Research period | `research.data_start`, `d_end`, `vps_monthly_inr` (null) | `config/backtest.yaml` | Raj; compliance load | Agree dates, then `algot backtest research` ORB |
+| Research period | Set 15 Dec 2026: `data_start` 2024-02-12, `d_end` 2026-12-11 (holdout 12 Jun to 11 Dec 2026), `vps_monthly_inr` 3020 (an estimate) | `config/backtest.yaml` | Compliance load | `algot backtest research` ORB |
 | Planned M4 rows | FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT are done) | `oms/`, `engine/`, `docs/architecture/traceability.md` | | Write the missing tests and code per oms.md point 16, then raise `Current milestone` |
 | D3 and D4 | Done (PR #37): paper fills refuse beyond price bands, paper 1x margin check | `broker/` paper broker | | Closed |
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
@@ -88,8 +88,10 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
    other than 100 or blank counts as listed.
 3. **The 15 interpretation choices in [backtest.md](backtest.md).** Treat as current behaviour
    until Raj confirms or corrects; a rule change may need spec v1.3.
-4. **Research period**: `research.data_start`, `research.d_end` and `research.vps_monthly_inr` in
-   `config/backtest.yaml` are null. The holdout is the six months to `d_end`.
+4. **Research period**: set 15 Dec 2026 in `config/backtest.yaml`: `data_start` 2024-02-12 (the
+   latest start that still gives 8 test windows), `d_end` 2026-12-11 (Raj), so the holdout is
+   12 Jun to 11 Dec 2026. `vps_monthly_inr` 3020 is an estimate from AWS public prices; replace
+   it with the Cost Explorer figure when one exists.
 5. **Parity follow-ups** (oms.md P1 to P6): separate venture latch per mode, live refusing days
    until M6, moving `paper.kite_session_file` to a `kite:` section, closing D3 and D4.
 6. **Closed 13 Dec:** engine times in the 3 Aug to 4 Dec window stay (flatten 15:10, alert 15:15,
@@ -102,7 +104,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 |---|---|---|
 | Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Recording is now decided (on, 13 Dec). Unclear whether it also drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days); they stay in M5 | Raj says (oms.md point 6) |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
-| VPS monthly bill | Gate A10 (`research.vps_monthly_inr`) | Raj records the actual cost |
+| VPS monthly bill | Gate A10 (`research.vps_monthly_inr`, now an estimate of Rs 3,020) | Replace with the real Cost Explorer figure |
 | M5 and M6 | Live orders | Raj's explicit yes after both pass |
 
 NSE downloads: `www.nseindia.com` refuses cloud addresses (HTTP 403, do not work around it);
