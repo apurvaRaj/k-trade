@@ -78,6 +78,7 @@ class _Track:
     side_of_vwap: list[bool] = field(default_factory=lambda: [False] * SESSION_BARS)
     bars: list[Bar | None] = field(default_factory=lambda: [None] * SESSION_BARS)
     state: _State = _State.IDLE
+    peak: _State = _State.IDLE  # furthest state reached today (diagnostics only)
     touch_idx: int = -1
     session_extreme: float | None = None
     done: bool = False
@@ -93,6 +94,8 @@ class VwapPullbackStrategy:
         self.side = side
         self.params = params
         self.skips: Counter[str] = Counter()
+        # Per-instrument reason for the day (diagnostics only, never read by the rules).
+        self.why: dict[int, str] = {}
         self._instruments: Mapping[int, InstrumentDay] = {}
         self._tracks: dict[int, _Track] = {}
         self._index_open: float | None = None
@@ -102,6 +105,7 @@ class VwapPullbackStrategy:
     def start_day(self, day: date, instruments: Mapping[int, InstrumentDay]) -> None:
         self._instruments = instruments
         self._tracks = {t: _Track() for t in instruments}
+        self.why = {}
         self._index_open = None
 
     def on_bar_close(
@@ -122,7 +126,7 @@ class VwapPullbackStrategy:
             self._update(tr, idx, bar, long)
             if tr.usable_bars < MIN_COMPLETE * (idx + 1):
                 tr.done = True
-                self.skips["data_incomplete"] += 1
+                self._skip(token, "data_incomplete")
                 continue
             if bar is None or not usable(bar):
                 continue
@@ -201,6 +205,8 @@ class VwapPullbackStrategy:
         if tr.state is _State.IDLE:
             if self._armed_now(token, tr, idx, b, long):
                 tr.state = _State.ARMED
+                if tr.peak is _State.IDLE:
+                    tr.peak = _State.ARMED
             return None
         if tr.state is _State.ARMED:
             if long:
@@ -209,6 +215,7 @@ class VwapPullbackStrategy:
                 touched = bar.high >= v - b and bar.close <= v + b
             if touched:
                 tr.state = _State.TOUCHED
+                tr.peak = _State.TOUCHED
                 tr.touch_idx = idx
             return None
         # TOUCHED
@@ -227,14 +234,31 @@ class VwapPullbackStrategy:
         if not trig:
             return None
         if not self._first <= idx <= self._last:
-            self.skips["outside_window"] += 1
+            self._skip(token, "outside_window")
             return None
         rvol = self._rvol(token, tr, idx)
         if rvol is None or rvol < self.params.k_v:
-            self.skips["not_in_play"] += 1
+            self._skip(token, "not_in_play")
             return None
         tr.done = True  # one proposal per instrument per day
         return self._propose(token, inst, tr, idx, bar, v, b, rvol, long, index_bar)
+
+    def _skip(self, token: int, reason: str) -> None:
+        self.skips[reason] += 1
+        self.why[token] = reason
+
+    def describe(self, token: int) -> str:
+        """Why an instrument did or did not signal today (diagnostics only)."""
+        if token in self.why:
+            return self.why[token]
+        tr = self._tracks.get(token)
+        if tr is None:
+            return "not_in_universe"
+        if tr.peak is _State.IDLE:
+            return "never_armed"  # no trend on this side of VWAP with RVOL >= k_v
+        if tr.peak is _State.ARMED:
+            return "no_touch"  # trended, but never pulled back to VWAP
+        return "no_trigger"  # touched VWAP, but no resumption bar in time
 
     def _index_ok(self, index_bar: Bar | None, long: bool) -> bool | None:
         if not self.params.index_filter:
@@ -258,16 +282,16 @@ class VwapPullbackStrategy:
     ) -> EntryProposal | None:
         idx_ok = self._index_ok(index_bar, long)
         if idx_ok is None:
-            self.skips["index_missing"] += 1
+            self._skip(token, "index_missing")
             return None
         if not idx_ok:
-            self.skips["index_direction"] += 1
+            self._skip(token, "index_direction")
             return None
         if not inst.band_ok(bar.close):
-            self.skips["band_distance"] += 1
+            self._skip(token, "band_distance")
             return None
         if not long and not inst.short_eligible:
-            self.skips["short_ineligible"] += 1
+            self._skip(token, "short_ineligible")
             return None
         tick, t = inst.tick_paise, inst.tick
         since = [x for x in tr.bars[tr.touch_idx : idx + 1] if x is not None]
@@ -279,7 +303,7 @@ class VwapPullbackStrategy:
         ref = bar.close
         r = abs(ref - stop)
         if r <= 0:
-            self.skips["stop_wrong_side"] += 1
+            self._skip(token, "stop_wrong_side")
             return None
         if self.params.target == "1.5R":
             target: float = ref + 1.5 * r if long else ref - 1.5 * r
@@ -288,9 +312,10 @@ class VwapPullbackStrategy:
         else:
             target = tr.session_extreme if tr.session_extreme is not None else ref
             if abs(target - ref) < r:
-                self.skips["extreme_under_1r"] += 1
+                self._skip(token, "extreme_under_1r")
                 return None
         off = inst.stop_limit_offset()
+        self.why[token] = "proposed"
         return EntryProposal(
             family=FAMILY,
             token=token,

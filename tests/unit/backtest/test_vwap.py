@@ -170,3 +170,24 @@ def test_incomplete_data_stops_the_day() -> None:
 def test_bad_m() -> None:
     with pytest.raises(ValueError, match="m must"):
         VwapPullbackStrategy(Side.LONG, VwapParams(m=31))
+
+
+def test_describe_explains_each_instrument() -> None:
+    d, _ = pullback_day()
+    _, s = run(d)
+    assert s.describe(1) == "proposed"
+    assert s.describe(2) == "not_in_universe"
+    _, blocked = run(d, index_up=False)
+    assert blocked.describe(1) == "index_direction"
+    flat = Day()
+    for _ in range(80):
+        flat.add(1000, 1000.2, 999.8, 1000)
+    _, idle = run(flat)
+    assert idle.describe(1) == "never_armed"
+    up = Day()
+    trend(up, 80)
+    _, armed = run(up)
+    assert armed.describe(1) == "no_touch"
+    waited = pullback_day(trigger_after=6)[0]
+    _, touched = run(waited)
+    assert touched.describe(1) == "no_trigger"

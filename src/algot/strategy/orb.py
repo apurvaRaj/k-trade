@@ -75,6 +75,8 @@ class OrbStrategy:
         self.side = side
         self.params = params
         self.skips: Counter[str] = Counter()
+        # Per-instrument reason for the day (diagnostics only, never read by the rules).
+        self.why: dict[int, str] = {}
         self._instruments: Mapping[int, InstrumentDay] = {}
         self._or_bars: dict[int, list[Bar]] = {}
         self._candidates: dict[int, _Range] = {}
@@ -88,6 +90,7 @@ class OrbStrategy:
         self._or_bars = {t: [] for t in instruments}
         self._candidates = {}
         self._done = set()
+        self.why = {}
         self._index_open = None
         self._ranked = False
 
@@ -137,26 +140,27 @@ class OrbStrategy:
         for token, inst in self._instruments.items():
             bars = self._or_bars.get(token, [])
             if len(bars) != n or any(not usable(b) for b in bars) or bar_index(bars[0].ts) != 0:
-                self.skips["or_incomplete"] += 1
+                self._skip(token, "or_incomplete")
                 continue
             if inst.rvol_baseline is None:
-                self.skips["no_rvol"] += 1
+                self._skip(token, "no_rvol")
                 continue
             base = inst.rvol_baseline[n - 1]
             if base <= 0:
-                self.skips["no_rvol"] += 1
+                self._skip(token, "no_rvol")
                 continue
             rvol = sum(b.volume for b in bars) / base
             gap = bars[0].open / inst.prev_close - 1
             o, c = bars[0].open, bars[-1].close
             if c == o:
-                self.skips["or_flat"] += 1
+                self._skip(token, "or_flat")
                 continue
             direction = Side.LONG if c > o else Side.SHORT
             if abs(gap) > MAX_ABS_GAP:
-                self.skips["gap"] += 1
+                self._skip(token, "gap")
                 continue
             if rvol < self.params.k:
+                self.why[token] = "rvol_below_k"
                 continue
             rng = _Range(
                 high=max(b.high for b in bars),
@@ -167,10 +171,28 @@ class OrbStrategy:
             )
             ranked.append((-rvol, token, rng, direction))
         ranked.sort(key=lambda r: (r[0], r[1]))
+        for _, token, _rng, _dir in ranked[TOP_N:]:
+            self.why[token] = "outside_top_n"
         for _, token, rng, direction in ranked[:TOP_N]:
             if direction is self.side:
                 self._candidates[token] = rng
+            else:
+                self.why[token] = "other_direction"
         self._or_bars = {}
+
+    def _skip(self, token: int, reason: str) -> None:
+        self.skips[reason] += 1
+        self.why[token] = reason
+
+    def describe(self, token: int) -> str:
+        """Why an instrument did or did not signal today (diagnostics only)."""
+        if token in self.why:
+            return self.why[token]
+        if token in self._candidates:
+            return "no_breakout"  # candidate, but no close beyond the range by 11:00
+        if token not in self._instruments:
+            return "not_in_universe"
+        return "no_opening_range"
 
     def _index_ok(self, index_bar: Bar | None) -> bool | None:
         if not self.params.index_filter:
@@ -188,16 +210,16 @@ class OrbStrategy:
         long = self.side is Side.LONG
         idx_ok = self._index_ok(index_bar)
         if idx_ok is None:
-            self.skips["index_missing"] += 1
+            self._skip(token, "index_missing")
             return None
         if not idx_ok:
-            self.skips["index_direction"] += 1
+            self._skip(token, "index_direction")
             return None
         if not inst.band_ok(bar.close):
-            self.skips["band_distance"] += 1
+            self._skip(token, "band_distance")
             return None
         if not long and not inst.short_eligible:
-            self.skips["short_ineligible"] += 1
+            self._skip(token, "short_ineligible")
             return None
         tick = inst.tick_paise
         t = inst.tick
@@ -212,13 +234,14 @@ class OrbStrategy:
             stop = round_to_tick(ref - dist if long else ref + dist, tick, up=not long)
         stop = round_to_tick(stop, tick, up=not long)
         if (long and stop >= ref) or (not long and stop <= ref):
-            self.skips["stop_wrong_side"] += 1
+            self._skip(token, "stop_wrong_side")
             return None
         r = abs(ref - stop)
         target = None
         if self.params.target == "2R":
             target = ref + 2 * r if long else ref - 2 * r
         off = inst.stop_limit_offset()
+        self.why[token] = "proposed"
         return EntryProposal(
             family=FAMILY,
             token=token,
