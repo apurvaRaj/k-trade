@@ -96,6 +96,26 @@ algot backtest research --env backtest --family orb --completeness var/data/comp
 algot backtest holdout  --env backtest --family orb --report var/research/<run>/report.json --confirm-holdout
 ```
 
+### Movers report (diagnostics)
+
+```
+algot backtest movers --env paper [--date 2026-12-15] [--top 10] [--out DIR]
+```
+
+Lists a session's top gainers and losers among the instruments with research candles and,
+for each, the universe verdict (the spec 3.1 exclusion reason), the ORB and VWAP pullback
+verdicts at the default parameters, and the sizing verdict (cost floor, width cap) where a
+strategy proposed an entry. It answers "why didn't the bot trade X?" with the same universe,
+strategy and sizing code as the backtest and the engine. It trades nothing, writes no `runs`
+row, does not apply the day's position and loss limits, and refuses holdout sessions (the
+movers of a holdout day would leak into later choices). It reads `kite_hist` candles, so
+run it for day D after D's candles are backfilled (the morning after, or after a manual
+backfill). Writes `movers.md` and `movers.csv` to `<out>/movers-<date>/`. The strategies'
+per-instrument reasons (`describe()`) are diagnostics only; no rule reads them.
+
+Picking movers after the close is hindsight; the report's "done by 09:30" column shows how
+much of each move was already made when the default opening range closed.
+
 `--synthetic` uses the generated market instead of the database (`--no-record` then skips
 the `runs` row). `research` needs `research.data_start` and `research.d_end` in
 `config/backtest.yaml`; the holdout is the six months to `d_end` and nothing but
