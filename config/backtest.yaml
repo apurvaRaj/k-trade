@@ -5,6 +5,12 @@ logging:
 # M3 research runs (spec 8.1). Fix data_start and d_end when the real-data run starts and
 # record them; the six months to d_end are the holdout. vps_monthly_inr feeds gate A10.
 research:
-  data_start: null
-  d_end: null
-  vps_monthly_inr: null
+  # 12 Feb 2024 is the latest start that still gives 8 walk-forward test windows (2-month
+  # tests) before the holdout; 13 Feb gives 7 and the gate cannot pass. Holdout: 12 Jun to
+  # 11 Dec 2026. End date approved by Raj 15 Dec 2026.
+  data_start: 2024-02-12
+  d_end: 2026-12-11
+  # ESTIMATE, not a bill (15 Dec 2026): AWS public ap-south-1 prices for m7i-flex.large at
+  # 8.5 h x 21.75 weekdays a month, 60 GB gp3, a public IPv4 address, plus 18% GST at about
+  # Rs 92.19 per USD. Replace with the real AWS Cost Explorer figure when one is available.
+  vps_monthly_inr: 3020
