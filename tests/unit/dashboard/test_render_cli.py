@@ -15,8 +15,9 @@ def test_render_escapes_values_and_shows_section_errors() -> None:
     sections = {name: {"error": "OperationalError"} for name in render.ORDER}
     sections["kite_login"] = {"state": "<script>alert(1)</script>"}
     html = render.page(date(2026, 12, 14), datetime(2026, 12, 14, tzinfo=UTC), sections)
-    assert "<script>" not in html
+    assert "<script>alert(1)</script>" not in html
     assert "&lt;script&gt;" in html
+    assert html.count("<script") == 1  # only the page's own inline script
     assert "unavailable (OperationalError)" in html
 
 

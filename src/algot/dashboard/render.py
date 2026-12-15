@@ -1,7 +1,10 @@
-"""Server-side HTML for the dashboard. Plain tables, no JavaScript, everything escaped.
+"""Server-side HTML for the dashboard (ADR-0024): read only, everything escaped.
 
-The page is one dark, read-only ops view: a summary strip of values already in the sections,
-then one card per section. Every value from the data goes through ``escape``.
+Layout: a navigation rail, a top bar with the day and the generation time, then the overview
+(health checks, venture-stop runway, today's counts), the session timeline and one panel per
+section. Every figure in a chart or tile is also in a table or list on the page. A small inline
+script (``assets.JS``) adds sort, filter, relative times and an opt-in auto-refresh; without it
+the page shows everything.
 """
 
 from __future__ import annotations
@@ -12,11 +15,47 @@ from html import escape
 from typing import Any
 
 from algot.clock import IST
+from algot.dashboard import charts, health
+from algot.dashboard.assets import CSS, JS
+from algot.dashboard.ui import (
+    TONE_ICON,
+    as_dt,
+    badge,
+    cell,
+    err,
+    fmt,
+    h3,
+    icon,
+    is_num,
+    kv,
+    kv_value,
+    label,
+    level,
+    meter,
+    signed,
+    table,
+    time_tag,
+    tone,
+)
+
+__all__ = [
+    "CSS",
+    "MARK",
+    "ORDER",
+    "TITLES",
+    "badge",
+    "cell",
+    "fmt",
+    "page",
+    "signed",
+    "table",
+    "tone",
+]
 
 Section = dict[str, Any]
 
 TITLES = {
-    "status": "Today",
+    "status": "Session",
     "kite_login": "Kite login",
     "pnl": "P&L and venture stop (Rs)",
     "universe": "Universe and exclusions",
@@ -35,422 +74,248 @@ ORDER = (
     "data_health",
     "disk",
 )
-
-# Card placement on the 12-column grid, in page order (ORDER stays the logical order).
-LAYOUT = (
-    (("status",), "c7"),
-    (("kite_login",), "c5"),
-    (("pnl",), "c12"),
-    (("positions_orders",), "c12"),
-    (("incidents",), "c12"),
-    (("universe",), "c7"),
-    (("data_health", "disk"), "c5"),
-)
+# Navigation: anchor, label, icon, sections whose errors or checks flag the link.
 NAV = (
-    ("pnl", "P&L"),
-    ("positions_orders", "Positions"),
-    ("incidents", "Incidents"),
-    ("universe", "Universe"),
-    ("data_health", "Data"),
-    ("status", "Today"),
+    ("overview", "Overview", "pulse", ()),
+    ("positions_orders", "Trading", "layers", ("positions_orders",)),
+    ("session", "Session", "key", ("status", "kite_login")),
+    ("pnl", "P&L", "chart", ("pnl",)),
+    ("incidents", "Incidents", "bell", ("incidents",)),
+    ("universe", "Universe", "grid", ("universe",)),
+    ("data", "Data and disk", "db", ("data_health", "disk")),
 )
+SECTION_ICON = {
+    "status": "clock",
+    "kite_login": "key",
+    "pnl": "chart",
+    "universe": "grid",
+    "positions_orders": "layers",
+    "incidents": "bell",
+    "data_health": "db",
+    "disk": "disk",
+}
 
-CSS = """
-:root{color-scheme:dark;
---bg:#0e1116;--panel:#151a21;--panel2:#1b212a;--line:#262e39;--line2:#323c49;
---text:#e7ebf0;--muted:#9ba6b4;--faint:#7f8a99;--accent:#6cc6d9;
---good:#58c98f;--warn:#e3b450;--bad:#f2766f;
---sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
---mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;
---r:8px;--r2:5px}
-*{box-sizing:border-box}
-html{background:var(--bg);scrollbar-color:var(--line2) var(--bg);scroll-padding-top:64px}
-body{margin:0;color:var(--text);font:15px/1.45 var(--sans);font-variant-numeric:tabular-nums;
--webkit-font-smoothing:antialiased}
-::selection{background:#2b5d68;color:#fff}
-a{color:var(--accent);text-underline-offset:3px}
-a:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
-.wrap{max-width:1560px;margin:0 auto;padding:0 28px}
-.top{position:sticky;top:0;z-index:2;background:rgba(14,17,22,.94);
-border-bottom:1px solid var(--line)}
-.top .wrap{display:flex;align-items:center;gap:28px;height:52px}
-.brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:.01em;
-white-space:nowrap}
-.brand svg{display:block}
-.brand small{color:var(--faint);font:500 12px var(--mono)}
-nav{display:flex;gap:4px;overflow-x:auto}
-nav a{color:var(--muted);text-decoration:none;font-size:13.5px;padding:5px 10px;
-border-radius:var(--r2);white-space:nowrap}
-nav a:hover{color:var(--text);background:var(--panel2)}
-.ro{margin-left:auto;display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px;
-white-space:nowrap}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--faint)}
-.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;
-gap:8px 24px;padding:26px 0 18px}
-h1{margin:0;font-size:26px;font-weight:650;letter-spacing:-.015em;line-height:1.15}
-h1 span{color:var(--muted);font-weight:500}
-.note{margin:6px 0 0;color:var(--muted);font-size:13.5px;max-width:80ch}
-.daynav{display:flex;gap:6px;font-size:13.5px}
-.daynav a{padding:5px 11px;border:1px solid var(--line2);border-radius:var(--r2);
-text-decoration:none;color:var(--muted)}
-.daynav a:hover{color:var(--text);border-color:var(--faint)}
-.tiles{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:1px;
-background:var(--line);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;
-margin-bottom:22px}
-.tile{background:var(--panel);padding:13px 16px 14px;min-width:0}
-.tile.w2{grid-column:span 2}
-.tile.alarm{background:#241718}
-.tile.alarm .k{color:var(--bad)}
-.tile .k{color:var(--muted);font-size:12.5px;margin-bottom:6px}
-.tile .v{font:600 21px/1.2 var(--mono);letter-spacing:-.02em;white-space:nowrap;
-overflow:hidden;text-overflow:ellipsis}
-.tile .s{color:var(--faint);font:12px/1.4 var(--mono);margin-top:6px}
-.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:18px;padding-bottom:48px;
-align-items:start}
-.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}
-.c7{grid-column:span 7}.c12{grid-column:span 12}
-.stack{display:grid;gap:18px;min-width:0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);min-width:0;
-padding:16px 18px 18px}
-h2{margin:0 0 12px;font-size:15.5px;font-weight:600;letter-spacing:.005em}
-h3{margin:16px 0 7px;font-size:12.5px;font-weight:600;color:var(--muted);
-text-transform:uppercase;letter-spacing:.06em}
-h2+h3{margin-top:4px}
-.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 28px}
-.tw{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r2)}
-.tw.scroll{max-height:420px;overflow-y:auto}
-table{border-collapse:collapse;width:100%;font:13px/1.35 var(--mono)}
-th{position:sticky;top:0;background:var(--panel2);color:var(--muted);font-weight:500;
-font-size:12px;text-align:left;padding:7px 12px;border-bottom:1px solid var(--line2);
-white-space:nowrap}
-td{padding:6px 12px;border-top:1px solid var(--line);white-space:nowrap;vertical-align:middle;
-height:33px}
-tbody tr:first-child td{border-top:0}
-tbody tr:hover td{background:#19202a}
-.n{text-align:right}
-td.txt{white-space:normal;overflow-wrap:anywhere;min-width:28ch;max-width:72ch;
-color:var(--muted)}
-.dim{color:var(--faint)}
-.pos{color:var(--good)}.neg{color:var(--bad)}
-.b{display:inline-block;font:600 11.5px/1 var(--mono);letter-spacing:.03em;padding:3px 6px;
-border-radius:4px;border:1px solid var(--line2);color:var(--muted);background:var(--panel2);
-white-space:nowrap}
-.b.good{color:var(--good);border-color:#2c5e45;background:#15271f}
-.b.warn{color:var(--warn);border-color:#62512a;background:#2a2417}
-.b.bad{color:var(--bad);border-color:#6d3633;background:#2d1a1a}
-dl.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:0;margin:0;
-border:1px solid var(--line);border-radius:var(--r2);overflow:hidden}
-dl.kv dt,dl.kv dd{padding:7px 12px;border-top:1px solid var(--line);margin:0}
-dl.kv dt:first-of-type,dl.kv dd:first-of-type{border-top:0}
-dl.kv dt{color:var(--muted);font-size:13.5px;background:var(--panel2)}
-dl.kv dd{font:13.5px/1.45 var(--mono);overflow-wrap:anywhere}
-dl.kv.row{grid-auto-flow:column;grid-template-columns:none;grid-template-rows:auto auto;
-grid-auto-columns:minmax(0,1fr)}
-dl.kv.row dt,dl.kv.row dd{border-top:0;border-left:1px solid var(--line)}
-dl.kv.row dt:first-of-type,dl.kv.row dd:first-of-type{border-left:0}
-dl.kv.row dt{font-size:12.5px;padding:8px 14px 2px}
-dl.kv.row dd{font:600 17px/1.3 var(--mono);padding:2px 14px 10px;background:var(--panel2)}
-.meter{margin:2px 0 16px}
-.meter .lbl{display:flex;justify-content:space-between;gap:12px;font-size:13.5px;
-color:var(--muted);margin-bottom:7px}
-.meter .lbl b{font:600 13.5px var(--mono);color:var(--text)}
-.bar{height:8px;border-radius:4px;background:var(--panel2);border:1px solid var(--line2);
-overflow:hidden}
-.bar i{display:block;height:100%;background:var(--good)}
-.bar.warn i{background:var(--warn)}.bar.bad i{background:var(--bad)}
-.tile .bar{height:5px;margin-top:9px}
-.reasons{list-style:none;margin:0;padding:10px 12px;display:grid;gap:7px;
-border:1px solid var(--line);border-radius:var(--r2)}
-.reasons li{display:grid;grid-template-columns:minmax(0,1fr) 5ch 38%;align-items:center;
-gap:10px;font:13px var(--mono)}
-.reasons .n{color:var(--text)}
-.reasons .bar{height:6px}
-.reasons .bar i{background:var(--accent)}
-details{margin-top:14px;border:1px solid var(--line);border-radius:var(--r2)}
-summary{cursor:pointer;padding:9px 12px;color:var(--muted);font-size:13.5px;
-list-style-position:inside}
-summary:hover{color:var(--text)}
-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-details[open] summary{border-bottom:1px solid var(--line)}
-details .tw{border:0;border-radius:0;max-height:440px;overflow-y:auto}
-.empty{margin:0;padding:10px 12px;color:var(--faint);font-size:13.5px;
-border:1px dashed var(--line2);border-radius:var(--r2)}
-.err{margin:0;padding:10px 12px;color:var(--bad);font:13.5px var(--mono);
-border:1px solid #6d3633;background:#2d1a1a;border-radius:var(--r2)}
-.muted{color:var(--muted)}
-ul.days{list-style:none;padding:0;margin:0;display:grid;gap:8px;max-width:420px}
-ul.days a{display:block;padding:11px 14px;background:var(--panel);border:1px solid var(--line);
-border-radius:var(--r);text-decoration:none;color:var(--text);font-family:var(--mono)}
-ul.days a:hover{border-color:var(--accent)}
-@media (max-width:1100px){.tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
-.grid>.stack{grid-column:span 12}}
-@media (max-width:640px){.wrap{padding:0 14px}.tiles{grid-template-columns:repeat(2,1fr)}
-nav{display:none}}
-"""
-
-# Columns whose values are states; shown as labelled badges coloured by meaning.
-BADGE_COLS = {"status", "state", "broker_status", "outcome", "severity", "session_type", "type"}
-# Long free text: allowed to wrap instead of widening the table.
-WRAP_COLS = {"payload", "notes", "note", "reasons"}
-GOOD = ("RUNNING", "VALID", "COMPLETE", "MATCH", "SENT", "NORMAL", "OK", "OPEN", "DONE")
-WARN = (
-    "PENDING",
-    "WARN",
-    "THIN",
-    "PARTIAL",
-    "STALE",
-    "REFUSED",
-    "SPECIAL",
-    "RETRY",
-    "MODIF",
-    "HOLIDAY",
-)
-BAD = (
-    "EXPIRED",
-    "FAIL",
-    "ERROR",
-    "REJECT",
-    "MISMATCH",
-    "CRIT",
-    "KILL",
-    "BREAK",
-    "INCIDENT",
-    "HALT",
-    "LATCH",
+MARK = (
+    '<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">'
+    '<rect x=".75" y=".75" width="28.5" height="28.5" rx="9" fill="rgba(170,183,255,.12)" '
+    'stroke="rgba(170,183,255,.45)" stroke-width="1.2"/><path d="M7.5 19.5l4.6-5.2 3.8 3.4 '
+    '6.6-7.7" fill="none" stroke="#aab7ff" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round"/></svg>'
 )
 
 
-def fmt(value: Any) -> str:
-    if value is None:
-        return "-"
-    if isinstance(value, datetime):
-        return value.astimezone(IST).strftime("%d %b %H:%M:%S")
-    if isinstance(value, Decimal):
-        return f"{value:,.2f}"
-    if isinstance(value, float):
-        return f"{value:.4g}"
-    if isinstance(value, dict):
-        return ", ".join(f"{k}: {v}" for k, v in value.items()) or "-"
-    return str(value)
+def _ok(s: Section | None) -> bool:
+    return isinstance(s, dict) and "error" not in s
 
 
-def _is_num(value: Any) -> bool:
-    return isinstance(value, int | float | Decimal) and not isinstance(value, bool)
-
-
-def tone(value: Any) -> str:
-    """'good', 'warn', 'bad' or '' for a state-like value, by keyword."""
-    text = str(value).upper()
-    for word in BAD:
-        if word in text:
-            return "bad"
-    for word in WARN:
-        if word in text:
-            return "warn"
-    return "good" if any(text.startswith(w) for w in GOOD) else ""
-
-
-def badge(value: Any) -> str:
-    if value is None:
-        return '<span class="dim">-</span>'
-    return f'<span class="b {tone(value)}">{escape(fmt(value))}</span>'
-
-
-def signed(value: Any) -> str:
-    """A P&L figure with an explicit sign and colour; the sign carries the meaning."""
-    if not _is_num(value):
-        return escape(fmt(value))
-    text = escape(fmt(value))
-    if value > 0:
-        return f'<span class="pos">+{text}</span>'
-    if value < 0:
-        return f'<span class="neg">{text}</span>'
-    return f'<span class="dim">{text}</span>'
-
-
-def cell(col: str, value: Any) -> str:
-    """The inner HTML of one table cell, escaped."""
-    if value is None:
-        return '<span class="dim">-</span>'
-    if col in BADGE_COLS:
-        return badge(value)
-    if "pnl" in col or "p&l" in col.lower() or col.endswith("_loss"):
-        return signed(value)
-    return escape(fmt(value))
-
-
-def table(rows: list[dict[str, Any]], empty: str = "none", *, scroll: bool = False) -> str:
-    if not rows:
-        return f'<p class="empty muted">{escape(empty)}</p>'
-    cols = list(rows[0])
-    numeric = {c for c in cols if any(_is_num(r.get(c)) for r in rows)}
-
-    def cls(c: str) -> str:
-        if c in numeric:
-            return ' class="n"'
-        return ' class="txt"' if c in WRAP_COLS else ""
-
-    head = "".join(f"<th{cls(c) if c in numeric else ''}>{escape(c)}</th>" for c in cols)
-    body = "".join(
-        "<tr>" + "".join(f"<td{cls(c)}>{cell(c, r.get(c))}</td>" for c in cols) + "</tr>"
-        for r in rows
-    )
-    wrap = "tw scroll" if scroll else "tw"
+def _panel(name: str, body: str, *, cls: str = "", meta: str = "", title: str = "") -> str:
+    head = escape(title or TITLES.get(name, name))
+    meta_html = f'<span class="meta">{meta}</span>' if meta else ""
     return (
-        f'<div class="{wrap}"><table><thead><tr>{head}</tr></thead>'
-        f"<tbody>{body}</tbody></table></div>"
+        f'<section class="panel {cls}" id="{name}" aria-labelledby="h-{name}">'
+        f'<div class="ph">{icon(SECTION_ICON.get(name, "pulse"))}'
+        f'<h2 id="h-{name}">{head}</h2>{meta_html}</div>{body}</section>'
     )
 
 
-def kv(pairs: dict[str, Any], *, row: bool = False) -> str:
-    """Key-value pairs as a definition list: two columns, or one row of stats."""
+def _section(name: str, sections: dict[str, Section], day: date, now: datetime, cls: str) -> str:
+    s = sections.get(name)
+    if not isinstance(s, dict):
+        return _panel(name, err("missing"), cls=cls)
+    if "error" in s:
+        return _panel(name, err(s["error"]), cls=cls)
+    body, meta = RENDER[name](s, day, now)
+    return _panel(name, body, cls=cls, meta=meta)
+
+
+# Section bodies: each returns (body html, header meta html). -------------------------------------
+
+
+def _facts(pairs: dict[str, Any], day: date) -> str:
+    """Key values as a row of small tiles; same escaping as ``kv``."""
     items = "".join(
-        f"<dt>{escape(str(k))}</dt><dd>{cell(str(k), v)}</dd>" for k, v in pairs.items()
+        f"<div><dt>{escape(label(str(k)))}</dt><dd>{kv_value(str(k), v, day)}</dd></div>"
+        for k, v in pairs.items()
     )
-    return f'<dl class="{"kv row" if row else "kv"}">{items}</dl>'
+    return f'<dl class="facts">{items}</dl>'
 
 
-def _pct(part: Any, whole: Any) -> float | None:
-    if not (_is_num(part) and _is_num(whole)) or whole <= 0:
-        return None
-    return max(0.0, min(100.0, float(part) / float(whole) * 100))
+def _status(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    cal = s.get("calendar") or []
+    cal_html = _facts(cal[0], day) if len(cal) == 1 else table(cal, "no calendar row for this day")
+    runs, events = s.get("runs") or [], s.get("session_events") or []
+    body = (
+        h3("Calendar")
+        + cal_html
+        + h3("Runs", len(runs))
+        + table(runs, "no run started", day=day)
+        + h3("Session events", len(events))
+        + table(events, "none yet", day=day)
+    )
+    n = len(runs)
+    return body, f"{n} run{'' if n == 1 else 's'}"
 
 
-def meter_bar(pct: float | None, warn_at: float = 50, bad_at: float = 80) -> str:
-    if pct is None:
+def _kite(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    state = s.get("state")
+    lead = f'<p class="kite-state">{badge(state)}'
+    expires = as_dt(s.get("expires_at"))
+    if expires and expires.tzinfo:
+        left = expires - now
+        when = expires.astimezone(IST).strftime("%d %b %H:%M")
+        if left.total_seconds() > 0:
+            h, rem = divmod(int(left.total_seconds()) // 60, 60)
+            lead += f" <span>expires {escape(when)} IST, in {h} h {rem} min</span>"
+        else:
+            lead += f" <span>expired {escape(when)} IST</span>"
+    lead += "</p>"
+    return lead + _token_life(s, now) + kv(s, day), ""
+
+
+def _token_life(s: Section, now: datetime) -> str:
+    """How much of the token's life (login to expiry) has passed, from the section's own times."""
+    start, end = as_dt(s.get("occurred_at")), as_dt(s.get("expires_at"))
+    if not (start and end and start.tzinfo and end.tzinfo) or end <= start:
         return ""
-    level = "bad" if pct >= bad_at else "warn" if pct >= warn_at else ""
-    return f'<div class="bar {level}"><i style="width:{pct:.1f}%"></i></div>'
-
-
-def _h3(text: str) -> str:
-    return f"<h3>{escape(text)}</h3>"
-
-
-def _status(s: Section) -> str:
+    used = max(0.0, min(100.0, (now - start) / (end - start) * 100))
+    lvl = level(used, 75, 100)
     return (
-        _h3("Calendar")
-        + table(s["calendar"], "no calendar row for this day")
-        + _h3("Runs")
-        + table(s["runs"], "no run started")
-        + _h3("Session events")
-        + table(s["session_events"], "none yet")
+        '<div class="life"><p><span>Token life used</span>'
+        f"<span>{used:.0f}%</span></p>"
+        + meter(used, lvl, label_text=f"Token life {used:.0f}% used")
+        + "</div>"
     )
 
 
-def _kite(s: Section) -> str:
-    return kv({k: v for k, v in s.items()})
-
-
-def _pnl(s: Section) -> str:
-    pct = _pct(s["venture_used"], s["venture_stop"])
-    used = f"{pct:.1f}% used" if pct is not None else ""
-    meter = (
-        '<div class="meter"><div class="lbl"><span>Venture stop</span>'
-        f"<span><b>{escape(fmt(s['venture_used']))}</b> of {escape(fmt(s['venture_stop']))}"
-        f" &middot; {used}</span></div>{meter_bar(pct)}</div>"
+def _pnl(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    ledger = s.get("ledger") or []
+    body = (
+        charts.pnl_bars(ledger, day)
+        + h3("Daily ledger", len(ledger))
+        + table(ledger, "no ledger rows yet", day=day, tid="t-ledger")
     )
-    summary = kv(
-        {
-            "net P&L, all days (estimated)": s["net_total"],
-            "running costs": s["running_costs"],
-            "venture stop used": s["venture_used"],
-            "venture stop limit": s["venture_stop"],
-            "headroom": s["venture_headroom"],
-        },
-        row=True,
-    )
-    return (
-        summary
-        + f'<div style="margin-top:16px">{meter}</div>'
-        + _h3("Daily ledger")
-        + table(s["ledger"], "no ledger rows yet")
-    )
+    return body, f"last {len(ledger)} ledger rows"
 
 
-def _reasons(reasons: Any) -> str:
-    if not isinstance(reasons, dict) or not reasons:
-        return ""
-    nums = [v for v in reasons.values() if _is_num(v)]
-    top = max(nums) if nums else 0
-    rows = sorted(reasons.items(), key=lambda kv_: -kv_[1] if _is_num(kv_[1]) else 0)
-    items = "".join(
-        f'<li><span>{escape(str(k))}</span><span class="n">{escape(fmt(v))}</span>'
-        f"{meter_bar(_pct(v, top), 101, 101)}</li>"
-        for k, v in rows
-    )
-    return f'<ul class="reasons" aria-label="exclusion reasons">{items}</ul>'
-
-
-def _universe(s: Section) -> str:
-    latest = s["latest"]
-    head = (
-        '<p class="empty muted">no universe recorded for this day</p>'
-        if latest is None
-        else kv(
-            {
-                "built at": latest["occurred_at"],
-                "mode": latest["mode"],
-                "members": latest["members"],
-                "excluded": latest["excluded"],
-            },
-            row=True,
+def _universe(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    latest = s.get("latest")
+    members = s.get("members") or []
+    meta = ""
+    if latest is None:
+        head = '<p class="empty">no universe recorded for this day</p>'
+    else:
+        meta = f"built {time_tag(latest.get('occurred_at'), day)}"
+        facts = "".join(
+            f"<div><dt>{escape(k)}</dt><dd>{v}</dd></div>"
+            for k, v in (
+                ("Members", escape(fmt(latest.get("members")))),
+                ("Excluded", escape(fmt(latest.get("excluded")))),
+                ("Mode", escape(fmt(latest.get("mode")))),
+                ("Built at", time_tag(latest.get("occurred_at"), day)),
+            )
         )
-        + _h3("Exclusion reasons")
-        + (_reasons(latest["reasons"]) or kv({"exclusion reasons": latest["reasons"]}))
-    )
-    members = s["members"]
+        reasons = latest.get("reasons")
+        head = (
+            f'<dl class="facts">{facts}</dl>'
+            + charts.split(latest.get("members"), latest.get("excluded"))
+            + h3("Exclusion reasons")
+            + (charts.reasons(reasons) or kv({"exclusion reasons": reasons}))
+        )
     if not members:
-        return head + table(members, "no members")
+        return head + h3("Members") + table(members, "no members"), meta
     return (
         head
         + f"<details><summary>Members ({len(members)} shown)</summary>"
-        + table(members)
-        + "</details>"
+        + '<div class="tools" data-filter="t-members" data-label="Filter members"></div>'
+        + table(members, tid="t-members")
+        + "</details>",
+        meta,
     )
 
 
-def _positions_orders(s: Section) -> str:
-    return (
-        _h3("Positions")
-        + table(s["positions"], "no positions")
-        + _h3("Orders")
-        + table(s["orders"], "no orders")
+def _positions_orders(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    pos, orders = s.get("positions") or [], s.get("orders") or []
+    body = (
+        h3("Positions", len(pos))
+        + table(pos, "no positions", day=day, tid="t-positions", stack=True)
+        + h3("Orders", len(orders))
+        + table(orders, "no orders", day=day, tid="t-orders", extra={"filled_qty": charts.fill})
     )
+    n_open = sum(1 for p in pos if str(p.get("state", "")).upper() == "OPEN")
+    return body, f"{n_open} open · {len(orders)} orders"
 
 
-def _incidents(s: Section) -> str:
-    return (
-        '<div class="cols"><div>'
-        + _h3("Alerts by severity and status")
-        + table(s["alerts"], "no alerts")
+def _incidents(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    alerts, recs, events = (
+        s.get("alerts") or [],
+        s.get("reconciliations") or [],
+        s.get("events") or [],
+    )
+    tools = (
+        '<div class="tools" data-filter="t-events" data-label="Filter events"></div>'
+        if len(events) > 1
+        else ""
+    )
+    body = (
+        '<div class="pair inc"><div>'
+        + h3("Alerts by severity and status")
+        + table(alerts, "no alerts", day=day)
+        + h3("Reconciliations", len(recs))
+        + table(recs, "none", day=day)
         + "</div><div>"
-        + _h3("Reconciliations")
-        + table(s["reconciliations"], "none")
+        + h3("Events", len(events))
+        + tools
+        + table(events, "no events", scroll=True, day=day, tid="t-events", stack=True)
         + "</div></div>"
-        + _h3("Events")
-        + table(s["events"], "no events", scroll=True)
     )
+    return body, f"{len(events)} events"
 
 
-def _data(s: Section) -> str:
-    return (
-        _h3("Candles stored for the day")
-        + table(s["candles"], "no bars stored for this day")
-        + _h3("Compliance evidence covered to")
-        + table(s["compliance_coverage"], "none loaded")
+def _covered(day: date) -> Any:
+    """Cell for 'covered to': the date plus how far it is behind the page's day."""
+
+    def cell_html(r: dict[str, Any]) -> str:
+        cov = r.get("covered_to")
+        if not isinstance(cov, date):
+            return escape(fmt(cov))
+        behind = (day - cov).days
+        word = "current" if behind <= 0 else f"{behind} day{'s' if behind > 1 else ''} behind"
+        t = "good" if behind <= 0 else "warn" if behind > 1 else ""
+        return f'{escape(fmt(cov))} <span class="b {t}">{escape(word)}</span>'
+
+    return cell_html
+
+
+def _data(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    candles, cov = s.get("candles") or [], s.get("compliance_coverage") or []
+    body = (
+        h3("Candles stored for the day")
+        + table(candles, "no bars stored for this day", day=day)
+        + h3("Compliance evidence covered to")
+        + table(cov, "none loaded", day=day, extra={"covered_to": _covered(day)}, stack=True)
     )
+    return body, ""
 
 
-def _disk(s: Section) -> str:
-    bars = "".join(
-        f'<div class="meter"><div class="lbl"><span>{escape(str(v.get("path")))}</span>'
-        f"<span><b>{escape(fmt(v.get('used_pct')))}%</b> used</span></div>"
-        f"{meter_bar(v.get('used_pct'), 75, 90)}</div>"
-        for v in s["volumes"]
-        if _is_num(v.get("used_pct"))
-    )
-    return bars + table(s["volumes"], "no path configured")
+def _disk(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    out = []
+    for v in s.get("volumes") or []:
+        path = escape(str(v.get("path")))
+        if "error" in v:
+            out.append(f"<h3>{path}</h3>{err(v['error'])}")
+            continue
+        used = v.get("used_pct")
+        lvl = level(float(used), 75, 90) if is_num(used) else ""
+        out.append(
+            f'<h3>{path}</h3><div class="vol"><p class="kpi">{escape(fmt(v.get("free_gb")))}'
+            f"<small>GB free</small></p><span>{escape(fmt(used))}% used of "
+            f"{escape(fmt(v.get('total_gb')))} GB</span></div>"
+            + meter(float(used) if is_num(used) else None, lvl, label_text=f"{fmt(used)}% used")
+        )
+    vols = s.get("volumes") or []
+    if not vols:
+        return '<p class="empty">no path configured</p>', ""
+    return "".join(out) + h3("Volumes", len(vols)) + table(vols, "no path configured"), ""
 
 
 RENDER = {
@@ -465,151 +330,229 @@ RENDER = {
 }
 
 
-# Summary strip: each tile restates a value from its section, or says it is unavailable.
+# Overview -----------------------------------------------------------------------------------
 
 
-def _tile(
-    label: str,
-    value: str,
-    sub: str = "",
-    *,
-    extra: str = "",
-    wide: bool = False,
-    alarm: bool = False,
-) -> str:
-    cls = "tile" + (" w2" if wide else "") + (" alarm" if alarm else "")
-    sub_html = f'<div class="s">{sub}</div>' if sub else ""
+def _verdict(sections: dict[str, Section], day: date, now: datetime) -> str:
+    items = health.checks(sections, day, now)
+    t, headline = health.verdict(items)
+    rows = "".join(
+        f'<li class="{c.tone}"><a href="#{c.key}">{icon(TONE_ICON[c.tone])}'
+        f"<b>{escape(c.name)}</b><span>{escape(c.text)}</span></a></li>"
+        for c in items
+    )
+    word = {"good": "clear", "warn": "watch", "bad": "problem", "": "info"}
+    counts = {k: sum(1 for c in items if c.tone == k) for k in ("good", "warn", "bad")}
+    legend = " · ".join(
+        f"{n} {word[k]}{'s' if k == 'bad' and n != 1 else ''}" for k, n in counts.items()
+    )
     return (
-        f'<div class="{cls}"><div class="k">{escape(label)}</div>'
-        f'<div class="v">{value}</div>{sub_html}{extra}</div>'
+        '<section class="panel verdict-p s12" aria-labelledby="h-health">'
+        f'<div class="ph">{icon("pulse")}<h2 id="h-health">System health</h2>'
+        f'<span class="meta">{escape(legend)}</span></div>'
+        f'<div class="verdict"><span class="orb {t}">{icon(TONE_ICON[t])}</span>'
+        f"<p>{escape(headline)}<small>{len(items)} checks from the sections below; "
+        "select one to jump to it</small></p></div>"
+        f'<ul class="checks">{rows}</ul></section>'
     )
 
 
-def _short(value: Any, pattern: str = "%d %b %H:%M") -> str:
-    """A timestamp as 'DD Mon HH:MM' for the summary strip; other values as fmt gives them."""
-    if isinstance(value, str):
-        try:
-            value = datetime.fromisoformat(value)
-        except ValueError:
-            return str(value)
-    if isinstance(value, datetime):
-        return value.astimezone(IST).strftime(pattern)
-    return fmt(value)
-
-
-def _ok(s: Section | None) -> bool:
-    return isinstance(s, dict) and "error" not in s
-
-
-def _tiles(sections: dict[str, Section]) -> str:
-    na = '<span class="dim">n/a</span>'
-    out: list[str] = []
-
-    st = sections.get("status")
-    if _ok(st) and st and st.get("runs"):
-        run = st["runs"][0]
-        since = escape(_short(run.get("started_at"), "%H:%M"))
-        sub = f"{escape(fmt(run.get('mode')))} &middot; since {since}"
-        alarm = tone(run.get("status")) == "bad"
-        out.append(_tile("Engine run", badge(run.get("status")), sub, alarm=alarm))
+def _runway(s: Section | None) -> str:
+    head = f'<div class="ph">{icon("chart")}<h2 id="h-runway">Venture stop</h2></div>'
+    if not _ok(s) or s is None:
+        name = s.get("error") if isinstance(s, dict) else "missing"
+        body = err(name)
     else:
-        out.append(_tile("Engine run", na if not _ok(st) else badge("no run"), ""))
-
-    kite = sections.get("kite_login")
-    if _ok(kite) and kite:
-        sub = f"expires {escape(_short(kite.get('expires_at')))}" if kite.get("expires_at") else ""
-        alarm = str(kite.get("state")) != "valid"
-        out.append(_tile("Kite login", badge(kite.get("state")), sub, alarm=alarm))
-    else:
-        out.append(_tile("Kite login", na))
-
-    pnl = sections.get("pnl")
-    if _ok(pnl) and pnl:
-        costs = escape(fmt(pnl.get("running_costs")))
-        out.append(
-            _tile("Net P&L, all days (est.)", signed(pnl.get("net_total")), f"costs {costs}")
+        used: Any = s.get("venture_used")
+        stop: Any = s.get("venture_stop")
+        costs: Any = s.get("running_costs")
+        net: Any = s.get("net_total")
+        share = (
+            f" ({float(used) / float(stop) * 100:.1f}%)"
+            if is_num(used) and is_num(stop) and stop > 0
+            else ""
         )
-        pct = _pct(pnl.get("venture_used"), pnl.get("venture_stop"))
-        sub = f"of {escape(fmt(pnl.get('venture_stop')))} stop"
-        if pct is not None:
-            sub += f" &middot; {pct:.1f}% used"
-        head = escape(fmt(pnl.get("venture_headroom")))
-        out.append(_tile("Venture stop headroom", head, sub, extra=meter_bar(pct), wide=True))
-    else:
-        out.append(_tile("Net P&L, all days (est.)", na))
-        out.append(_tile("Venture stop headroom", na, wide=True))
+        eq = ""
+        if is_num(costs) and is_num(net) and is_num(used) and Decimal(costs) - Decimal(net) == used:
+            eq = f" = running costs {escape(fmt(costs))} minus net P&amp;L {signed(net)}"
+        body = (
+            '<div class="kpi-k">Headroom</div>'
+            f'<p class="kpi">{escape(fmt(s.get("venture_headroom")))}'
+            f"<small>Rs left of {escape(fmt(stop))}</small></p>"
+            + charts.runway(s)
+            + f'<p class="eq">Used <b>{escape(fmt(used))}</b>{share}{eq}</p>'
+            '<dl class="mini-stats">'
+            f"<div><dt>Net P&amp;L, all days (est.)</dt><dd>{signed(net)}</dd></div>"
+            f"<div><dt>Running costs</dt><dd>{escape(fmt(costs))}</dd></div></dl>"
+        )
+    return f'<section class="panel runway-p s6" aria-labelledby="h-runway">{head}{body}</section>'
 
+
+def _today(sections: dict[str, Section], day: date) -> str:
+    def item(k: str, v: str, sub: str) -> str:
+        return f"<div><dt>{escape(k)}</dt><dd>{v}<small>{sub}</small></dd></div>"
+
+    def na(s: Section | None) -> tuple[str, str]:
+        name = s.get("error") if isinstance(s, dict) else "missing"
+        return '<span class="dim">n/a</span>', f"unavailable ({escape(str(name))})"
+
+    out = []
+    pnl = sections.get("pnl")
+    if _ok(pnl) and pnl is not None:
+        rows = [r for r in pnl.get("ledger") or [] if r.get("trade_date") == day]
+        if rows:
+            net = sum(
+                (Decimal(str(r["net_pnl_est"])) for r in rows if is_num(r.get("net_pnl_est"))),
+                Decimal(0),
+            )
+            trades = sum(r["trades"] for r in rows if is_num(r.get("trades")))
+            out.append(item("Net P&L today (est.)", signed(net), f"{fmt(trades)} trades, ledger"))
+        else:
+            out.append(
+                item("Net P&L today (est.)", '<span class="dim">-</span>', "no ledger row yet")
+            )
+    else:
+        out.append(item("Net P&L today (est.)", *na(pnl)))
+    po = sections.get("positions_orders")
+    if _ok(po) and po is not None:
+        pos, orders = po.get("positions") or [], po.get("orders") or []
+        n_open = sum(1 for p in pos if str(p.get("state", "")).upper() == "OPEN")
+        out.append(item("Open positions", str(n_open), f"{len(pos)} opened today"))
+        filled = sum(
+            1
+            for o in orders
+            if is_num(o.get("qty")) and is_num(o.get("filled_qty")) and o["filled_qty"] >= o["qty"]
+        )
+        out.append(item("Orders", str(len(orders)), f"{filled} fully filled"))
+    else:
+        out.append(item("Open positions", *na(po)))
+        out.append(item("Orders", *na(po)))
     uni = sections.get("universe")
-    latest = uni.get("latest") if _ok(uni) and uni else None
+    latest = uni.get("latest") if _ok(uni) and uni is not None else None
     if latest:
         sub = f"{escape(fmt(latest.get('excluded')))} excluded"
-        out.append(_tile("Universe", escape(fmt(latest.get("members"))), sub))
+        out.append(item("Universe", escape(fmt(latest.get("members"))), sub))
+    elif _ok(uni):
+        out.append(item("Universe", '<span class="dim">-</span>', "not built"))
     else:
-        out.append(_tile("Universe", na if not _ok(uni) else '<span class="dim">none</span>'))
-
-    po = sections.get("positions_orders")
-    if _ok(po) and po:
-        pos = po.get("positions") or []
-        n_open = sum(1 for p in pos if str(p.get("state", "")).upper() == "OPEN")
-        sub = f"{len(pos)} today &middot; {len(po.get('orders') or [])} orders"
-        out.append(_tile("Open positions", str(n_open), sub))
-    else:
-        out.append(_tile("Open positions", na))
-
-    disk = sections.get("disk")
-    vols = disk.get("volumes") if _ok(disk) and disk else None
-    if vols and "free_gb" in vols[0]:
-        v = vols[0]
-        sub = f"{escape(str(v.get('path')))} &middot; {escape(fmt(v.get('used_pct')))}% used"
-        out.append(_tile("Disk free", f"{escape(fmt(v['free_gb']))} GB", sub))
-    else:
-        out.append(_tile("Disk free", na))
-    return f'<section class="tiles" aria-label="Summary">{"".join(out)}</section>'
+        out.append(item("Universe", *na(uni)))
+    return (
+        '<section class="panel today-p s6" aria-labelledby="h-today">'
+        f'<div class="ph">{icon("clock")}<h2 id="h-today">Today</h2></div>'
+        f'<dl class="today">{"".join(out)}</dl></section>'
+    )
 
 
-MARK = (
-    '<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">'
-    '<rect x="1" y="1" width="18" height="18" rx="5" fill="none" stroke="#6cc6d9" '
-    'stroke-width="1.5"/><path d="M5 13l3.2-3.6 2.6 2.4L15 7" fill="none" stroke="#6cc6d9" '
-    'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-)
+def _timeline(sections: dict[str, Section], day: date, now: datetime) -> str:
+    return (
+        '<section class="panel s12" id="timeline" aria-labelledby="h-timeline">'
+        f'<div class="ph">{icon("clock")}<h2 id="h-timeline">Session timeline</h2>'
+        '<span class="meta">hover or focus a mark for details; all values are in the tables '
+        "below</span></div>" + charts.timeline(sections, day, now) + "</section>"
+    )
+
+
+# Page ---------------------------------------------------------------------------------------
+
+
+def _nav(sections: dict[str, Section], day: date, now: datetime) -> str:
+    checks = health.checks(sections, day, now)
+    links = []
+    for anchor, text, ic, names in NAV:
+        tones = [c.tone for c in checks if c.key in names]
+        tones += ["bad" for n in names if not _ok(sections.get(n))]
+        worst = "bad" if "bad" in tones else "warn" if "warn" in tones else ""
+        flag = ""
+        if worst:
+            word = "problem" if worst == "bad" else "needs a look"
+            flag = f'<span class="flag {worst}" role="img" aria-label="{word}"></span>'
+        links.append(f'<li><a href="#{anchor}">{icon(ic)}{escape(text)}{flag}</a></li>')
+    return f'<ul class="nav">{"".join(links)}</ul>'
+
+
+def _notice(now: datetime, static: bool) -> str:
+    return (
+        f"Read only. Generated {escape(fmt(now))} IST. "
+        + ("Static snapshot: shows the database as it was when generated. " if static else "")
+        + "Control stays in Telegram and the CLI."
+    )
+
+
+def _topbar(day: date, now: datetime, static: bool) -> str:
+    daynav = ""
+    if not static:
+        prev, nxt = day - timedelta(days=1), day + timedelta(days=1)
+        daynav = (
+            '<nav class="daynav" aria-label="Day">'
+            f'<a rel="prev" href="/?day={prev:%Y-%m-%d}" title="Previous day ([)">'
+            f'{icon("left")}<span class="sr">Previous day, {prev:%d %b}</span></a>'
+            f'<a rel="next" href="/?day={nxt:%Y-%m-%d}" title="Next day (])">'
+            f'{icon("right")}<span class="sr">Next day, {nxt:%d %b}</span></a></nav>'
+        )
+    chip = (
+        f'<span class="chip" title="Shows the database as it was when generated">'
+        f"{icon('lock')}Static snapshot</span>"
+        if static
+        else f'<span class="chip" title="Control stays in Telegram and the CLI">{icon("lock")}'
+        "Read only</span>"
+    )
+    stamp = now.astimezone(IST).strftime("%d %b %H:%M:%S")
+    return (
+        '<header class="topbar">'
+        f"<h1>{day:%a %d %b %Y}<small>Daily operations</small></h1>{daynav}"
+        f'<div class="bar-meta"><span class="gen" data-epoch="{now.timestamp():.0f}">'
+        f'Generated {escape(stamp)} IST<span class="ago"></span></span>'
+        f'<span id="refresh"></span>{chip}</div></header>'
+    )
 
 
 def page(day: date, now: datetime, sections: dict[str, Section], *, static: bool = False) -> str:
-    nav = "".join(f'<a href="#{k}">{escape(label)}</a>' for k, label in NAV)
-    daynav = (
-        ""
-        if static
-        else '<nav class="daynav" aria-label="Day">'
-        f'<a href="/?day={day - timedelta(days=1):%Y-%m-%d}">&larr; Previous day</a>'
-        f'<a href="/?day={day + timedelta(days=1):%Y-%m-%d}">Next day &rarr;</a></nav>'
+    items = health.checks(sections, day, now)
+    t, _ = health.verdict(items)
+    st = sections.get("status")
+    running = (
+        _ok(st)
+        and st is not None
+        and bool(st.get("runs"))
+        and tone(st["runs"][0].get("status")) == "good"
     )
+    live = " live" if running and not static and now.astimezone(IST).date() == day else ""
     parts = [
-        '<!doctype html><html lang="en"><meta charset="utf-8">'
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>AlgoT {day}</title><style>{CSS}</style><body>",
-        f'<header class="top"><div class="wrap"><div class="brand">{MARK}AlgoT'
-        f'<small>dashboard</small></div><nav aria-label="Sections">{nav}</nav>'
-        f'<div class="ro"><span class="dot"></span>Read only</div></div></header>',
-        '<main class="wrap"><div class="head"><div>',
-        f"<h1>{day:%a %d %b %Y} <span>&middot; daily operations</span></h1>",
-        f'<p class="note">Read only. Generated {escape(fmt(now))} IST. '
-        + ("Static snapshot: shows the database as it was when generated. " if static else "")
-        + "Control stays in Telegram and the CLI.</p>",
-        f"</div>{daynav}</div>",
-        _tiles(sections),
-        '<div class="grid">',
+        '<meta name="color-scheme" content="dark">'
+        f"<title>AlgoT {day} · {escape(health.verdict(items)[1])}</title>"
+        f"<style>{CSS}</style></head>"
+        f'<body class="v-{t}{live}" data-static="{1 if static else 0}">'
+        '<a class="skip" href="#main">Skip to content</a><div class="shell">',
+        '<aside class="rail" aria-label="Sections">'
+        f'<div class="brand">{MARK}<span class="word">AlgoT<small>Operations</small></span></div>'
+        f'<nav aria-label="Sections">{_nav(sections, day, now)}</nav>'
+        f'<div class="rail-foot"><b>{icon("lock")}Read only</b>'
+        "Kill, pause and flatten stay in Telegram and the CLI.</div></aside>",
+        '<div class="page">',
+        _topbar(day, now, static),
+        '<main id="main">',
+        '<section class="s12 overview" id="overview" aria-label="Overview"><div class="sub">',
+        _verdict(sections, day, now),
+        _runway(sections.get("pnl")),
+        _today(sections, day),
+        "</div></section>",
+        _timeline(sections, day, now),
+        _section("positions_orders", sections, day, now, "s12"),
+        '<div class="sub s12" id="session">',
+        _section("kite_login", sections, day, now, "s4"),
+        _section("status", sections, day, now, "s8"),
+        "</div>",
+        _section("pnl", sections, day, now, "s12"),
+        _section("incidents", sections, day, now, "s12"),
+        _section("universe", sections, day, now, "s7"),
+        '<div class="col s5" id="data">',
+        _section("data_health", sections, day, now, ""),
+        _section("disk", sections, day, now, ""),
+        "</div>",
+        "</main>",
+        f"<footer><p>{_notice(now, static)}</p></footer>",
+        f"</div></div><script>{JS}</script></body></html>",
     ]
-    for names, span in LAYOUT:
-        parts.append(f'<div class="stack {span}">')
-        for name in names:
-            section = sections[name]
-            parts.append(f'<section class="card" id="{name}"><h2>{escape(TITLES[name])}</h2>')
-            if "error" in section:
-                parts.append(f'<p class="err">unavailable ({escape(str(section["error"]))})</p>')
-            else:
-                parts.append(RENDER[name](section))
-            parts.append("</section>")
-        parts.append("</div>")
-    parts.append("</div></main></body></html>")
     return "".join(parts)
