@@ -224,20 +224,20 @@ def test_reg_ind_list_reads_gsm_asm_and_esm_and_skips_100() -> None:
 def test_reg_ind_skips_blank_and_na_padding_rows() -> None:
     # Shape of NSE's REG_IND080224/090224.csv (29 long-name columns): after the real rows
     # come fully blank rows and rows whose only value is '#N/A' in "NSE Exclusive".
-    rows = parse_reg_ind((FIX / "surveillance" / "REG_IND090224.csv").read_bytes())
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG_IND090224.csv").read_bytes())
     assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
         ("AAA", "ASM_LT", "1"),
         ("AAA", "ESM", "2"),
         ("CCC", "ASM_ST", "2"),
     ]
-    crlf = (FIX / "surveillance" / "REG_IND090224.csv").read_bytes().replace(b"\n", b"\r\n")
+    crlf = (FIX / "reg_ind_2024" / "REG_IND090224.csv").read_bytes().replace(b"\n", b"\r\n")
     assert parse_reg_ind(crlf) == rows
 
 
 @pytest.mark.req("A-COMPLIANCE-EVIDENCE")
 def test_reg_ind_reads_short_ltasm_stasm_headers() -> None:
     # Shape of NSE's REG1_IND171224.csv (18 Dec 2024 session): LTASM and STASM headers.
-    rows = parse_reg_ind((FIX / "surveillance" / "REG1_IND171224.csv").read_bytes())
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG1_IND171224.csv").read_bytes())
     assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
         ("20MICRONS", "ESM", "1"),
         ("AAA", "ASM_LT", "2"),
@@ -245,7 +245,7 @@ def test_reg_ind_reads_short_ltasm_stasm_headers() -> None:
         ("DDD", "GSM", "II"),
     ]
     # NSE's REG_IND171224.csv for the same date uses the long names ("Nse Exclusive").
-    rows = parse_reg_ind((FIX / "surveillance" / "REG_IND171224.csv").read_bytes())
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG_IND171224.csv").read_bytes())
     assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
         ("20MICRONS", "ESM", "1"),
         ("AAA", "ASM_LT", "2"),
