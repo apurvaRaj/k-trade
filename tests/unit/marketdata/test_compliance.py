@@ -220,10 +220,57 @@ def test_reg_ind_list_reads_gsm_asm_and_esm_and_skips_100() -> None:
     assert [(r.framework, r.stage) for r in parse_reg_ind(other)] == [("ASM_LT", "Y")]
 
 
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE")
+def test_reg_ind_skips_blank_and_na_padding_rows() -> None:
+    # Shape of NSE's REG_IND080224/090224.csv (29 long-name columns): after the real rows
+    # come fully blank rows and rows whose only value is '#N/A' in "NSE Exclusive".
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG_IND090224.csv").read_bytes())
+    assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
+        ("AAA", "ASM_LT", "1"),
+        ("AAA", "ESM", "2"),
+        ("CCC", "ASM_ST", "2"),
+    ]
+    crlf = (FIX / "reg_ind_2024" / "REG_IND090224.csv").read_bytes().replace(b"\n", b"\r\n")
+    assert parse_reg_ind(crlf) == rows
+
+
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE")
+def test_reg_ind_reads_short_ltasm_stasm_headers() -> None:
+    # Shape of NSE's REG1_IND171224.csv (18 Dec 2024 session): LTASM and STASM headers.
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG1_IND171224.csv").read_bytes())
+    assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
+        ("20MICRONS", "ESM", "1"),
+        ("AAA", "ASM_LT", "2"),
+        ("CCC", "ASM_ST", "1"),
+        ("DDD", "GSM", "II"),
+    ]
+    # NSE's REG_IND171224.csv for the same date uses the long names ("Nse Exclusive").
+    rows = parse_reg_ind((FIX / "reg_ind_2024" / "REG_IND171224.csv").read_bytes())
+    assert sorted((r.symbol, r.framework, r.stage) for r in rows) == [
+        ("20MICRONS", "ESM", "1"),
+        ("AAA", "ASM_LT", "2"),
+    ]
+
+
+@pytest.mark.req("A-COMPLIANCE-EVIDENCE")
+def test_reg_ind_symbol_row_with_na_stage_stays_listed() -> None:
+    # A real symbol with '#N/A' in a framework column is not read as "not listed".
+    content = b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\nX,100,#N/A,100,100\n"
+    assert [(r.symbol, r.framework, r.stage) for r in parse_reg_ind(content)] == [
+        ("X", "ASM_LT", "#N/A")
+    ]
+
+
 @pytest.mark.parametrize(
     ("content", "match"),
     [
         (b"Name,GSM,Long Term ASM,Short Term ASM,ESM\nX,1,1,1,1\n", "Symbol"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n#N/A,100,1,100,100\n", "'#N/A'"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n,,,II,\n", "without a symbol"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n,100,100,100,100\n", "without a symbol"),
+        (b"Series,Symbol,GSM,Long Term ASM,Short Term ASM,ESM\nEQ,,,,,\n", "without a symbol"),
+        (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n#N/A,#N/A,,,\n,,,,\n", "no rows"),
+        (b"Symbol,GSM,LTASM,Long Term ASM,STASM,ESM\nX,1,1,1,1,1\n", "ASM_LT"),
         (b"Symbol,GSM,Long Term ASM,ESM\nX,1,1,1\n", "ASM_ST"),
         (b"Symbol,GSM,GSM Stage,Long Term ASM,Short Term ASM,ESM\nX,1,1,1,1,1\n", "GSM"),
         (b"Symbol,GSM,Long Term ASM,Short Term ASM,ESM\n", "no rows"),

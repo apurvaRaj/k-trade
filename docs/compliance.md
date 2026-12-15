@@ -139,4 +139,11 @@ between 08:00 and 09:00 IST, and the ban list and band list every evening after 
        checked. The F&O-exit column is not a surveillance framework.
     c. REG_IND and REG1_IND have the same layout and meaning; the parser fails closed on
        any other header, so a mismatch shows up as a load error, not as an empty list.
+       Added 15 Dec 2026 from real 2024 files: the short headers `LTASM` and `STASM`
+       (REG1_IND171224.csv, 18 Dec 2024 session) are read as Long and Short Term ASM; filler
+       rows after the real ones (REG_IND080224/090224.csv end with fully blank rows and rows
+       whose only value is `#N/A`) are skipped. A row is skipped only when its Symbol is blank
+       or `#N/A` and every cell is blank or a spreadsheet error; any other data without a
+       symbol still fails the file. A real symbol with `#N/A` in a framework column counts as
+       listed (fail closed).
     d. A list dated D applies to the next session, like the band list.

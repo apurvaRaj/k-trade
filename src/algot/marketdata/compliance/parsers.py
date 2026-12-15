@@ -230,15 +230,22 @@ def _asm(h: str) -> bool:
 
 
 # Framework columns read from the archive file, matched on the normalised header (lower case,
-# words only), e.g. "GSM", "Long Term ASM", "Short_Term_ASM", "ESM". IRP and the F&O-exit
-# column are not read (docs/compliance.md, "please confirm").
+# words only), e.g. "GSM", "Long Term ASM", "Short_Term_ASM", "ESM", or the short headers
+# "LTASM" and "STASM" (REG1_IND171224.csv, 18 Dec 2024). IRP and the F&O-exit column are not
+# read (docs/compliance.md, "please confirm").
 _REG_IND_COLUMNS: tuple[tuple[str, Callable[[str], bool]], ...] = (
     ("GSM", lambda h: "gsm" in h.split() or "graded surveillance" in h),
-    ("ASM_LT", lambda h: _asm(h) and "long" in h.split()),
-    ("ASM_ST", lambda h: _asm(h) and "short" in h.split()),
+    ("ASM_LT", lambda h: (_asm(h) and "long" in h.split()) or "ltasm" in h.split()),
+    ("ASM_ST", lambda h: (_asm(h) and "short" in h.split()) or "stasm" in h.split()),
     ("ESM", lambda h: "esm" in h.split() or "enhanced surveillance" in h),
 )
 REG_IND_NOT_LISTED = Decimal(100)
+# Spreadsheet error values NSE's files sometimes carry (e.g. a "#N/A" row from a lookup).
+_EXCEL_ERROR = re.compile(r"^#(N/A|REF!|VALUE!|NAME\?|DIV/0!|NULL!|NUM!)$", re.IGNORECASE)
+
+
+def _is_excel_error(value: str) -> bool:
+    return _EXCEL_ERROR.match(value.strip()) is not None
 
 
 def _reg_ind_stage(value: str) -> str | None:
@@ -275,8 +282,15 @@ def parse_reg_ind(content: bytes) -> list[SurveillanceRow]:
         if not any((v or "").strip() for v in row.values() if isinstance(v, str)):
             continue
         sym = (row.get(sym_col) or "").strip().upper()
-        if not sym:
-            raise ComplianceParseError(f"line {n}: surveillance row without a symbol")
+        if not sym or _is_excel_error(sym):
+            # Filler rows after the real ones (NSE's REG_IND080224/090224.csv end with blank
+            # rows and rows whose only value is "#N/A") are skipped only when every cell is
+            # blank or a spreadsheet error. Any other data without a symbol fails the file.
+            cells = [v.strip() for v in row.values() if isinstance(v, str) and v.strip()]
+            if any(not _is_excel_error(v) for v in cells):
+                what = "without a symbol" if not sym else f"with symbol {sym!r}"
+                raise ComplianceParseError(f"line {n}: surveillance row {what}: {cells[:8]}")
+            continue
         symbols += 1
         for framework, col in cols:
             stage = _reg_ind_stage(row.get(col) or "")
