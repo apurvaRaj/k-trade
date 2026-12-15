@@ -1,0 +1,11 @@
+# Telegram alert when another AlgoT unit fails: OnFailure=algot-notify@%n.service.
+# Installed by deploy/systemd/install.sh, which fills in @REPO@ and @HOST_DIR@.
+[Unit]
+Description=AlgoT: alert that %i failed
+
+[Service]
+Type=oneshot
+Environment=ALGOT_HOST_DIR=@HOST_DIR@
+# Exit 3 (Telegram not configured) still leaves the message in the journal.
+SuccessExitStatus=3
+ExecStart=@REPO@/deploy/notify.sh CRITICAL "%i failed. Check: journalctl -u %i -n 50"

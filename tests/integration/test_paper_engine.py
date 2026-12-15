@@ -790,6 +790,33 @@ async def test_engine_runs_the_service_and_exits_when_it_fails(
     assert await asyncio.wait_for(task, 10) == ExitCode.OK
     built = build_engine_app(settings.model_copy(update={"secrets": _secrets(db_url)}))
     assert built._service_factory is not None
+    assert built._telegram_operator is None  # no bot token: alerts go to the log
+    built.db_engine.dispose()
+    from algot.settings import Secrets
+
+    tg = Secrets.model_validate(
+        {"database_url": db_url, "telegram_bot_token": "1:x", "telegram_chat_id": "42"}
+    )
+    built = build_engine_app(settings.model_copy(update={"secrets": tg}))
+    assert built._telegram_operator is not None
+    assert built._telegram_operator.chat_id == "42"
+    # the operator runs beside the session and is cancelled with it (no network here)
+    polls: list[int] = []
+
+    async def poll_once() -> int:
+        polls.append(1)
+        await asyncio.sleep(3600)
+        return 0
+
+    built._telegram_operator.poll_once = poll_once  # type: ignore[method-assign]
+    built._service_factory = lambda a: Waiting()
+    stop = asyncio.Event()
+    task = asyncio.create_task(built.run(stop))
+    await asyncio.sleep(0.3)
+    stop.set()
+    assert await asyncio.wait_for(task, 10) == ExitCode.OK
+    assert polls == [1]
+    await built._telegram_operator.aclose()
     built.db_engine.dispose()
 
 

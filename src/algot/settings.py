@@ -180,7 +180,11 @@ class RateLimitConfig(_Section):
 class AlertsConfig(_Section):
     """Alert outbox sender (FR-14). The engine trades whether or not alerts can be sent."""
 
-    telegram_chat_id: str | None = None  # not a secret; the bot token is ALGOT_TELEGRAM_BOT_TOKEN
+    # Not a secret, but the repository is public: prefer ALGOT_TELEGRAM_CHAT_ID on the server,
+    # which wins over this value. The bot token is ALGOT_TELEGRAM_BOT_TOKEN.
+    telegram_chat_id: str | None = None
+    # Accept /kill, /flatten, /pause and /status from that chat (engine.telegram_ops).
+    telegram_commands: bool = True
     poll_seconds: float = Field(default=2, gt=0)
     max_attempts: int = Field(default=10, ge=1)
     backoff_seconds: float = Field(default=5, gt=0)  # doubles per attempt
@@ -293,6 +297,9 @@ class Secrets(BaseSettings):
     kite_api_secret: SecretStr | None = None
     kite_access_token: SecretStr | None = None  # today's session token (manual login, ADR-0012)
     telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: SecretStr | None = (
+        None  # the operator's chat; wins over alerts.telegram_chat_id
+    )
     operator_api_token: SecretStr | None = None
 
     def values(self) -> list[str]:

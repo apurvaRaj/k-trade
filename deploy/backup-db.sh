@@ -6,7 +6,7 @@
 # Writes $ALGOT_HOST_DIR/backups/algot-<UTC timestamp>.dump (pg_dump custom format, already
 # compressed) plus a .sha256 next to it, 0600. The dump is written to a .partial file, checked
 # with pg_restore --list and only then renamed, so a failed run never leaves something that
-# looks like a backup. Only the newest ALGOT_BACKUP_KEEP (default 3) verified dumps are kept;
+# looks like a backup. algot-<UTC timestamp>.roles.sql holds the database roles (no passwords). Only the newest ALGOT_BACKUP_KEEP (default 3) verified dumps are kept;
 # rotation runs only after a successful dump, so a failing backup never deletes old ones.
 #
 # Safe next to a running engine: pg_dump takes a snapshot and does not block writers, pg_dump runs
@@ -47,11 +47,22 @@ ALGOT_HOST_DIR="$host_dir" "${compose[@]}" exec -T postgres pg_restore --list <"
 
 mv "$out.partial" "$out"
 (cd "$dest" && sha256sum "$(basename "$out")" >"$(basename "$out").sha256")
+# Roles are cluster-wide, so pg_dump leaves them out; a restore on a new server needs them
+# before the grants. No passwords are written (--no-role-passwords). Best effort: a failure
+# here is reported but does not fail the backup.
+roles="$dest/algot-$stamp.roles.sql"
+if ALGOT_HOST_DIR="$host_dir" "${compose[@]}" exec -T postgres \
+  pg_dumpall -U algot --roles-only --no-role-passwords >"$roles.partial" && [[ -s "$roles.partial" ]]; then
+  mv "$roles.partial" "$roles"
+else
+  rm -f "$roles.partial"
+  echo "warning: roles were not dumped" >&2
+fi
 echo "backup ok: $out ($(stat -c %s "$out") bytes)"
 
 # Rotation: drop everything but the newest $keep dumps (timestamps sort lexically).
 mapfile -t old < <(ls -1 "$dest"/algot-*.dump 2>/dev/null | sort -r | tail -n +"$((keep + 1))")
 for f in "${old[@]}"; do
-  rm -f -- "$f" "$f.sha256"
+  rm -f -- "$f" "$f.sha256" "${f%.dump}.roles.sql" "$dest/.offsite/$(basename "$f").ok"
   echo "rotated out: $f"
 done

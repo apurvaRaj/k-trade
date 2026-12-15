@@ -33,7 +33,10 @@ def _env_files(service: dict[str, Any]) -> list[str]:
 def test_engine_gets_the_api_key_file_but_not_the_secret_file() -> None:
     engine = _services()["engine"]
     files = _env_files(engine)
-    assert files == ["${ALGOT_HOST_DIR:-../var}/kite-api-key.env"]
+    assert files == [
+        "${ALGOT_HOST_DIR:-../var}/kite-api-key.env",
+        "${ALGOT_HOST_DIR:-../var}/telegram.env",  # bot token and chat id, optional
+    ]
     assert not any(f.endswith("/kite.env") for f in files)  # kite.env holds the API secret
     assert "ALGOT_KITE_API_SECRET" not in engine.get("environment", {})
 
@@ -102,3 +105,32 @@ def test_dashboard_service_is_read_only_off_by_default_and_not_the_engine_user()
     assert ":?" not in url  # a required variable would break every compose command
     assert not _env_files(dash)  # no Kite key or token files
     assert not [v for v in dash.get("volumes", [])]
+
+
+def test_engine_reads_the_optional_telegram_env_file() -> None:
+    files = _services()["engine"]["env_file"]
+    tg = [f for f in files if str(f["path"]).endswith("/telegram.env")]
+    assert tg == [{"path": "${ALGOT_HOST_DIR:-../var}/telegram.env", "required": False}]
+
+
+def test_every_ops_unit_alerts_on_failure_and_install_covers_them() -> None:
+    for name in (
+        "algot-preopen-nse.service",
+        "algot-preopen-kite.service",
+        "algot-backup-db.service",
+        "algot-backup-offsite.service",
+        "algot-watchdog.service",
+    ):
+        assert "OnFailure=algot-notify@%n.service" in _unit(name), name
+    assert "OnSuccess=algot-backup-offsite.service" in _unit("algot-backup-db.service")
+    assert "deploy/notify.sh CRITICAL" in _unit("algot-notify@.service")
+    install = _unit("install.sh")
+    for unit in SYSTEMD.glob("algot-*"):
+        assert unit.name in install, unit.name
+    assert "algot-watchdog.timer" in install.split("enable --now", 1)[1]
+
+
+def test_watchdog_runs_through_market_hours_on_weekdays() -> None:
+    timer = _unit("algot-watchdog.timer")
+    assert "OnCalendar=Mon..Fri *-*-* 08:40..59/5:00 Asia/Kolkata" in timer
+    assert "OnCalendar=Mon..Fri *-*-* 09..16:00/5:00 Asia/Kolkata" in timer

@@ -25,6 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from algot.alerts.sender import AlertSender, channel_from_settings
 from algot.clock import Clock, WallClock
 from algot.engine.lock import EngineLock, LockLostError, LockNotAcquiredError
+from algot.engine.telegram_ops import TelegramOperator
 from algot.persistence.db import (
     SchemaNotCurrentError,
     assert_schema_current,
@@ -64,6 +65,7 @@ class EngineApp:
         clock: Clock | None = None,
         service_factory: Callable[[EngineApp], Service] | None = None,
         alert_sender: AlertSender | None = None,
+        telegram_operator: TelegramOperator | None = None,
     ) -> None:
         self.settings = settings
         self.lock = lock
@@ -72,6 +74,7 @@ class EngineApp:
         self._lock_lost = asyncio.Event()
         self._service_factory = service_factory
         self._alert_sender = alert_sender
+        self._telegram_operator = telegram_operator
 
     async def before_order_call(self) -> None:
         """Gate in front of every broker order call (place, modify, cancel).
@@ -141,6 +144,10 @@ class EngineApp:
             if self._alert_sender is not None:
                 poll = self.settings.config.alerts.poll_seconds
                 tasks.append(asyncio.create_task(self._alert_sender.run(poll), name="alerts"))
+            if self._telegram_operator is not None:
+                tasks.append(
+                    asyncio.create_task(self._telegram_operator.run(), name="telegram-commands")
+                )
             service_stop = asyncio.Event()
             service: asyncio.Task[None] | None = None
             if self._service_factory is not None:
@@ -198,14 +205,22 @@ def build_engine_app(settings: Settings) -> EngineApp:
     secrets = settings.secrets
     bot = secrets.telegram_bot_token.get_secret_value() if secrets.telegram_bot_token else None
     alerts = settings.config.alerts
+    chat = (
+        secrets.telegram_chat_id.get_secret_value()
+        if secrets.telegram_chat_id
+        else alerts.telegram_chat_id
+    )
     sender = AlertSender(
         db_engine,
-        channel_from_settings(bot, alerts.telegram_chat_id),
+        channel_from_settings(bot, chat),
         now=clock.now,
         max_attempts=alerts.max_attempts,
         backoff_seconds=alerts.backoff_seconds,
         max_backoff_seconds=alerts.max_backoff_seconds,
     )
+    operator = None
+    if bot and chat and alerts.telegram_commands:
+        operator = TelegramOperator(db_engine, bot_token=bot, chat_id=chat, now=clock.now)
     trading = settings.config.environment in ("paper", "live")
     if not trading:
         log.warning("no trading service in %s mode", settings.config.environment)
@@ -216,6 +231,7 @@ def build_engine_app(settings: Settings) -> EngineApp:
         clock=clock,
         service_factory=_trading_service if trading else None,
         alert_sender=sender,
+        telegram_operator=operator,
     )
 
 

@@ -5,6 +5,9 @@
 Description=AlgoT daily database backup
 Requires=docker.service
 After=docker.service
+OnFailure=algot-notify@%n.service
+# Copy the new dump off the server (no-op until a bucket is configured).
+OnSuccess=algot-backup-offsite.service
 
 [Service]
 Type=oneshot

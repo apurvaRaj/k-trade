@@ -42,7 +42,7 @@ def add_parser(sub: Any, common: Callable[[argparse.ArgumentParser], None]) -> N
     common(ops_sub.add_parser("status", help="blocks, breakers, commands and alerts"))
 
 
-def _status(db: Engine) -> dict[str, Any]:
+def ops_status(db: Engine) -> dict[str, Any]:
     ev, cmd = table_of(Event), table_of(Command)
     rec, out = table_of(Reconciliation), table_of(AlertOutbox)
     since = WallClock().now() - timedelta(days=1)
@@ -104,7 +104,7 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     db = create_db_engine(settings.require_database_url())
     try:
         if args.ops_command == "status":
-            print(json.dumps(_status(db), indent=2, default=str))
+            print(json.dumps(ops_status(db), indent=2, default=str))
             return 0
         cid = submit_command(db, args.ops_command, {"reason": args.reason}, source="cli")
         print(f"{args.ops_command}: queued as {cid}")
