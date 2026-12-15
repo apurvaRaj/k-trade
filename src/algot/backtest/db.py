@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import Connection, Engine, func, select
+from sqlalchemy.dialects.postgresql import aggregate_order_by
 
 from algot.backtest.dataset import DayEvidence, InstrumentMeta
 from algot.backtest.session import last_bar_start
@@ -265,14 +266,21 @@ class DbDataset:
     def _load_daily(self, conn: Connection, lo: date, hi: date) -> dict[int, list[DailyBar]]:
         c = table_of(Candle1m)
         ist_day = func.date(func.timezone("Asia/Kolkata", c.c.ts)).label("d")
+        # First open and last close of each day come from the same grouped query (ordered
+        # array aggregates). An earlier version fetched them with one IN list of every
+        # instrument-day's first and last timestamp, which exceeds PostgreSQL's 65,535
+        # bind-parameter limit on a full research period (about 280 stocks x 700 days).
+        day_open = func.array_agg(aggregate_order_by(c.c.open, c.c.ts.asc()))[1]
+        day_close = func.array_agg(aggregate_order_by(c.c.close, c.c.ts.desc()))[1]
         q = (
             select(
                 c.c.instrument_token,
                 ist_day,
-                func.min(c.c.ts),
                 func.max(c.c.ts),
+                day_open,
                 func.max(c.c.high),
                 func.min(c.c.low),
+                day_close,
                 func.sum(c.c.volume),
                 func.max(c.c.ingested_at),
             )
@@ -284,22 +292,9 @@ class DbDataset:
             )
             .group_by(c.c.instrument_token, ist_day)
         )
-        agg = conn.execute(q).all()
-        first_last = {
-            (int(r.instrument_token), r.ts): (r.open, r.close)
-            for r in conn.execute(
-                select(c.c.instrument_token, c.c.ts, c.c.open, c.c.close).where(
-                    c.c.source == SOURCE,
-                    c.c.instrument_token.in_(sorted(self._meta)),
-                    c.c.ts.in_([a[2] for a in agg] + [a[3] for a in agg]),
-                )
-            )
-        }
         out: dict[int, list[DailyBar]] = defaultdict(list)
-        for tok, d, t0, t1, h, lo_, v, ing in agg:
+        for tok, d, t1, o, h, lo_, cl, v, ing in conn.execute(q):
             tok = int(tok)
-            o = first_last.get((tok, t0), (None, None))[0]
-            cl = first_last.get((tok, t1), (None, None))[1]
             if o is None or cl is None:
                 continue
             pf, vf = self._adjust(tok, t1, ing)
