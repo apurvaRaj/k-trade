@@ -163,3 +163,36 @@ def test_top_20_by_rvol_across_sides() -> None:
     p = drive(OrbStrategy(Side.LONG, OrbParams(k=1.5)), inst, bars)
     assert sorted(x.token for x in p) == list(range(6, 26))
     assert [x.token for x in p] == list(range(25, 5, -1))  # higher RVOL first
+
+
+def test_describe_explains_each_instrument() -> None:
+    s = OrbStrategy(Side.LONG, OrbParams())
+    assert len(drive(s, {1: ctx(1)}, {1: long_day()})) == 1
+    assert s.describe(1) == "proposed"
+    assert s.describe(99) == "not_in_universe"
+    quiet = OrbStrategy(Side.LONG, OrbParams(k=3.5))
+    drive(quiet, {1: ctx(1)}, {1: long_day()})
+    assert quiet.describe(1) == "rvol_below_k"
+    no_break = OrbStrategy(Side.LONG, OrbParams())
+    drive(no_break, {1: ctx(1)}, {1: long_day(break_at=150)}, until=200)
+    assert no_break.describe(1) == "no_breakout"
+    blocked = OrbStrategy(Side.LONG, OrbParams())
+    drive(blocked, {1: ctx(1)}, {1: long_day()}, index_up=False)
+    assert blocked.describe(1) == "index_direction"
+    falling = _or_bars(1000.0, -0.5, 15)
+    other = OrbStrategy(Side.LONG, OrbParams())
+    drive(other, {1: ctx(1)}, {1: falling})
+    assert other.describe(1) == "other_direction"
+    late = OrbStrategy(Side.LONG, OrbParams())
+    late.start_day(DAY, {1: ctx(1)})
+    assert late.describe(1) == "no_opening_range"
+
+
+def test_describe_outside_top_n() -> None:
+    instruments = {t: ctx(t) for t in range(1, 23)}
+    day_bars = {t: long_day(v=3_000 + 100 * t) for t in instruments}
+    s = OrbStrategy(Side.LONG, OrbParams())
+    drive(s, instruments, day_bars)
+    reasons = {s.describe(t) for t in instruments}
+    assert "outside_top_n" in reasons
+    assert s.describe(1) == "outside_top_n"  # lowest RVOL of 22

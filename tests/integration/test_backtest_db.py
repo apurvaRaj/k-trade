@@ -378,3 +378,24 @@ def test_holdout_refused_and_run_fails_closed_without_compliance_evidence(
     explore = json.loads((out2 / "summary.json").read_text())
     assert explore["compliance"] == "estimate"
     assert "compliance_missing_ban" not in explore["excluded"]
+
+
+def test_movers_report_from_the_database(
+    db: Engine,
+    db_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ALGOT_DATABASE_URL", db_url)
+    base = ["backtest", "movers", "--env", "backtest", "--out", str(tmp_path)]
+    assert main(base) == 0  # default: the latest session with kite_hist candles
+    out = capsys.readouterr().out
+    assert f"# Movers report, {DAYS[-1]}" in out  # flat test market: no movers listed
+    assert (tmp_path / f"movers-{DAYS[-1]}" / "movers.csv").read_text().startswith("day,kind")
+    assert main([*base, "--date", str(DAYS[-3])]) == 0
+    capsys.readouterr()
+    # Holdout sessions are refused (config/backtest.yaml d_end), as are non-sessions.
+    assert main([*base, "--date", "2026-07-01"]) == ExitCode.CONFIG_ERROR
+    assert "holdout" in capsys.readouterr().err
+    assert main([*base, "--date", "2026-03-07"]) == ExitCode.CONFIG_ERROR

@@ -3,6 +3,7 @@
   algot backtest run      --env backtest --family orb --side long [--params n=15,k=2] ...
   algot backtest research --env backtest --family orb [--d-end 2026-11-30] ...
   algot backtest holdout  --env backtest --family orb --report <report.json> --confirm-holdout
+  algot backtest movers   --env paper [--date 2026-12-15] [--top 10]   (diagnostics, no trades)
 
 ``--synthetic`` replaces the database with the generated test market (no data or keys
 needed); with ``--no-record`` nothing is written to the database either.
@@ -72,6 +73,17 @@ def add_parser(sub: Any, common: Common) -> None:
     hold = cmd("holdout", "the one holdout run for a family (spends it)")
     hold.add_argument("--report", type=Path, required=True, help="research report.json")
     hold.add_argument("--confirm-holdout", action="store_true")
+
+    mov = bsub.add_parser(
+        "movers", help="a session's top gainers and losers and why each was or was not traded"
+    )
+    common(mov)
+    mov.add_argument("--date", type=date.fromisoformat, help="session (default: latest loaded)")
+    mov.add_argument("--top", type=int, default=10, help="movers each way (default 10)")
+    mov.add_argument("--synthetic", action="store_true", help="use the generated test market")
+    mov.add_argument("--synthetic-days", type=int, default=40)
+    mov.add_argument("--synthetic-instruments", type=int, default=8)
+    mov.add_argument("--out", type=Path, help="output directory (default research.output_dir)")
 
 
 def _dataset(args: argparse.Namespace, settings: Settings, start: date, end: date) -> Dataset:
@@ -163,7 +175,62 @@ def _meta(args: argparse.Namespace, settings: Settings, ds: Dataset, git: str) -
     }
 
 
+def movers(args: argparse.Namespace, settings: Settings) -> int:
+    """Diagnostics for one session (no trades, no runs row). Refuses holdout sessions."""
+    from algot.backtest.movers import movers_report, rows_csv, rows_markdown
+
+    rc = settings.config.research
+    if args.top < 1:
+        raise ConfigError("--top must be at least 1")
+    if args.synthetic:
+        ds: Dataset = make_dataset(
+            SyntheticConfig(days=args.synthetic_days, instruments=args.synthetic_instruments)
+        )
+        day = args.date or ds.sessions()[-1]
+    else:
+        from algot.backtest.db import DbDataset
+        from algot.backtest.walkforward import holdout_start_for
+        from algot.persistence.db import create_db_engine
+
+        engine = create_db_engine(settings.require_database_url())
+        day = args.date or _latest_session(engine)
+        if rc.d_end is not None and holdout_start_for(rc.d_end) <= day <= rc.d_end:
+            raise ConfigError(
+                f"{day} is in the holdout ({holdout_start_for(rc.d_end)} to {rc.d_end}); "
+                "strategy diagnostics there would spoil it (spec section 9)"
+            )
+        ds = DbDataset(engine, day, day, fo_membership_from_previous_session=True)
+    if day not in ds.calendar():
+        raise ConfigError(f"{day} is not a NORMAL session in the trading calendar")
+    rows = movers_report(ds, day, top=args.top)
+    out = _out_dir(args, settings, f"movers-{day.isoformat()}")
+    _write(out / "movers.csv", rows_csv(rows))
+    md = rows_markdown(rows, day)
+    _write(out / "movers.md", md)
+    print(md)
+    return 0
+
+
+def _latest_session(engine: Any) -> date:
+    """The newest session with research (kite_hist) minute candles."""
+    from sqlalchemy import func, select
+
+    from algot.persistence.models import Candle1m, table_of
+
+    c = table_of(Candle1m)
+    with engine.connect() as conn:
+        ts = conn.execute(select(func.max(c.c.ts)).where(c.c.source == "kite_hist")).scalar()
+    if ts is None:
+        raise ConfigError("no kite_hist candles loaded")
+    from algot.clock import IST
+
+    d: date = ts.astimezone(IST).date()
+    return d
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
+    if args.backtest_command == "movers":
+        return movers(args, settings)
     family: Family = FAMILIES[args.family]
     rc = settings.config.research
     rec = _Recorder(args, settings)
