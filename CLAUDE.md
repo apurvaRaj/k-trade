@@ -99,7 +99,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PENDING | Telegram bot and AWS setup (above), the first restore drill, WAL archiving, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | Nifty 500 point-in-time membership has no source |
-| KNOWN ISSUE | A Kite login after 09:00 can build the universe before the previous session's candles load (oms.md 18b); failed pre-open steps show only in the journal |
+| KNOWN ISSUE | Failed pre-open steps show only in the journal. After a late Kite login the engine waits for the previous session's candles before building the universe (oms.md 18b), but the morning's bars are still missing that day |
 | KNOWN ISSUE | Real-data runs are mostly unverified. 14 Dec was only a partial paper day (the bar bug gave 0 signals until the fix); the first full day is Tue 15 Dec. **Untested:** profit-target exits, the 14:50 and 15:10 timed exits, backup restore, Telegram alerts, the 08:30 auto start |
 | KNOWN ISSUE | VWAP pullback signals on 14 Dec were rejected by the cost rule: stops were 0.3 to 0.7% of price, about 1.0 to 1.5% is needed. Not a bug; do not loosen the rule without Raj |
 | KNOWN ISSUE | A paper fill and a real fill may differ slightly; paper results are an estimate |

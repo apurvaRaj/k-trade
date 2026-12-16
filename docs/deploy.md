@@ -43,8 +43,9 @@ deliberately not here. Ask Raj or read the AWS console.
 | 15:10 / 15:15 / 15:20 | Flatten starts / alert if still open / no more orders | engine |
 | 17:00 | Instance stops | EventBridge |
 
-Log in by 08:45. A login after 09:00 can build the universe before the Kite part has loaded the
-previous session's candles (docs/oms.md point 18b). Failed pre-open steps show only in the
+Log in by 08:45. After a late login the engine waits for the Kite part to load the previous
+session's candles before it builds the universe (docs/oms.md point 18b), but the morning's bars
+are still missing. Failed pre-open steps show only in the
 journal (`journalctl -u algot-preopen-nse`) and, once `telegram.env` is set and this version is
 installed, by Telegram (OnFailure); `compliance-coverage` exits 1 while evidence is missing.
 The watchdog sends CRITICAL "No Kite login today" at 08:50 and a "Ready" message when all is
