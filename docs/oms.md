@@ -310,7 +310,10 @@ M4c (this PR):
     13 Dec 2026; the engine no longer refuses days for this reason.
 18. **Pre-open data runs from systemd** (`deploy/systemd/`): the NSE part at 08:35 IST, the
     Kite part when the token file changes. Two things to know: (a) a failed step shows only
-    in the journal and as a failed unit, not as a Telegram alert; (b) if the login comes
-    after 09:00, the engine (which checks for a token every minute) can build the universe
-    while the Kite part is still loading P's candles, so that day starts on incomplete data.
-    Either could be closed later by having the engine wait for a "pre-open done" marker.
+    in the journal and as a failed unit, not as a Telegram alert; (b) **closed 16 Dec 2026:**
+    a login after about 08:58 let the engine build the universe while the Kite part was still
+    loading P's candles (on 16 Dec, 82 stocks instead of about 180). The engine now waits for
+    the `backfill` `PREOPEN_STEP` event before the universe build, checking every 5 s for up to
+    10 minutes. If the load failed or runs out of time it
+    raises a `HISTORY_NOT_LOADED` warning and starts anyway, excluding the stocks without
+    candles. A mid-session restart never waits. A late login still misses the morning's bars.

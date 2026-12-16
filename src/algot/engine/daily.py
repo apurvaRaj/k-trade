@@ -13,7 +13,9 @@ Each day, from ``session.universe_build`` (09:00 IST) on a trading day of the NS
 2. Read the day's Kite access token (the env file ``algot kite login --token-file`` writes,
    or ``ALGOT_KITE_ACCESS_TOKEN``). Without a token from today, alert and keep checking until
    the entry window ends.
-3. Build the universe from the database (fail closed on missing compliance evidence).
+3. Wait for the pre-open job to load the previous session's candles (it starts when the
+   login writes the token file), then build the universe from the database (fail closed on
+   missing compliance evidence).
 4. Find today's paper run or create it. After a restart the run is resumed: the paper
    exchange is rebuilt from the database, open positions and today's one-try keys are
    restored, and the strategies are warmed up from today's stored live bars.
@@ -79,6 +81,8 @@ log = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[3]
 LOOKBACK_DAYS = 60
 TOKEN_RETRY = timedelta(seconds=60)
+HISTORY_RETRY = timedelta(seconds=5)
+HISTORY_WAIT = timedelta(minutes=10)  # the load takes about 2 minutes (docs/oms.md 18b)
 TOKEN_FRESH_FROM = time(6, 0)  # Kite access tokens expire at 6 AM the next day
 RUNS = table_of(Run)
 
@@ -113,6 +117,43 @@ def default_strategies() -> list[Strategy]:
         for side in (Side.LONG, Side.SHORT):
             out.append(fam.make(side, fam.defaults))
     return out
+
+
+def history_load_result(db: Engine, day: date, login_at: datetime) -> str | None:
+    """How the load of the previous session's candles for ``day`` ended: "OK", "FAILED", or
+    None while it has not finished. ``deploy/preopen.sh`` records it as the ``backfill``
+    PREOPEN_STEP event. A failure from before ``login_at`` belongs to an earlier login and is
+    ignored; a success counts whenever it happened today."""
+    with db.begin() as conn:
+        result = conn.execute(
+            text(
+                "SELECT payload->>'result' FROM events"
+                " WHERE type = 'PREOPEN_STEP' AND occurred_at >= :day_start"
+                " AND payload->>'step' = 'backfill' AND payload->>'day' = :day"
+                " AND (payload->>'result' = 'OK' OR occurred_at >= :login_at)"
+                " ORDER BY occurred_at DESC, id DESC LIMIT 1"
+            ),
+            {
+                "day": day.isoformat(),
+                "day_start": datetime.combine(day, time(0, 0), tzinfo=IST),
+                "login_at": login_at,
+            },
+        ).scalar_one_or_none()
+    return None if result is None else str(result)
+
+
+def session_started(db: Engine, run_id: uuid.UUID) -> bool:
+    """Whether this run already built a universe, so this start is a mid-session restart."""
+    with db.begin() as conn:
+        return bool(
+            conn.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM events WHERE type = 'UNIVERSE_EXCLUSIONS'"
+                    " AND payload->>'run_id' = :run_id)"
+                ),
+                {"run_id": str(run_id)},
+            ).scalar_one()
+        )
 
 
 def db_universe(db: Engine, day: date) -> tuple[DayUniverse, int | None]:
@@ -429,6 +470,38 @@ class TradingDaemon:
             await self._wait(stop, TOKEN_RETRY.total_seconds())
         return None
 
+    async def _wait_for_history(
+        self, day: date, login_at: datetime, entry_end: datetime, stop: asyncio.Event
+    ) -> None:
+        """Wait until the pre-open job has loaded the previous session's candles.
+
+        Without them the universe silently loses every stock not loaded yet (16 Dec 2026: 82
+        stocks instead of about 180 after a login at 11:13). The wait is bounded: if the load
+        failed or does not finish in time, alert and go on; the universe then excludes what is
+        missing (fail closed), as before.
+        """
+        deadline = min(self.clock.now() + HISTORY_WAIT, entry_end)
+        waiting = False
+        while not stop.is_set():
+            result = history_load_result(self.db, day, login_at)
+            if result == "OK":
+                return
+            if result is not None or self.clock.now() >= deadline:
+                reason = "failed to load" if result is not None else "did not load in time"
+                self._alert(
+                    "HISTORY_NOT_LOADED",
+                    {"day": day.isoformat(), "reason": reason},
+                    "WARNING",
+                    f"The previous session's candles {reason}. Today's {self.mode} session "
+                    "starts anyway, without the stocks that lack them",
+                )
+                return
+            if not waiting:
+                waiting = True
+                log.info("waiting for the previous session's candles before the universe build")
+            await self.commands.poll(None)
+            await self._wait(stop, HISTORY_RETRY.total_seconds())
+
     def _check_order_broker(self) -> None:
         """The one place paper and live differ: which broker takes the orders. Paper uses the
         in-process ``PaperBroker``; there is no Kite order adapter before M6 (CLAUDE.md hard
@@ -458,6 +531,12 @@ class TradingDaemon:
             expires_at=datetime.combine(day + timedelta(days=1), TOKEN_FRESH_FROM, tzinfo=IST),
             now=self.clock.now(),
         )
+        # Only a token file starts the pre-open Kite job. A mid-session restart never waits: it
+        # may have open positions to manage.
+        if file_mtime is not None and not session_started(self.db, run_id):
+            await self._wait_for_history(day, file_mtime, plan.entry_end, stop)
+            if stop.is_set():
+                return None
         universe, index_token = self.universe_loader(day)
         save_universe(
             self.db,
@@ -662,6 +741,8 @@ __all__ = [
     "db_universe",
     "default_strategies",
     "find_or_create_run",
+    "history_load_result",
     "live_bars_today",
     "read_access_token",
+    "session_started",
 ]
