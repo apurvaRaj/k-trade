@@ -94,6 +94,11 @@ services:
       dockerfile: deploy/Dockerfile
     profiles: ["jobs"]
     command: ["--help"]
+    # A one-off job (backfill, research backtest) must never starve the engine or PostgreSQL:
+    # on the 8 GB server an unbounded research run once took 7 GB and was OOM-killed (15 Dec
+    # 2026). Over this cap only the job's own container is killed.
+    mem_limit: 3g
+    memswap_limit: 3g
     env_file:
       - path: ${ALGOT_HOST_DIR:-../var}/kite.env
         required: true

@@ -603,3 +603,18 @@ def test_cli_record_keeps_bars_and_asks_for_a_login_when_kite_refuses(
     assert "log in again" in printed.err
     with db.connect() as conn:
         assert len(_rows(conn, "SELECT 1 FROM events WHERE type = 'live_session'")) == 1
+
+
+def test_candle_hash_streams_in_batches(
+    db: Engine, sessions: dict[date, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same hash whatever the batch size (the rows are streamed, not buffered)."""
+    from algot.marketdata import historical
+
+    backfill(db, FixtureMarketData(FIXTURES), [REL], D3, D4, sessions, lambda: NOW)
+    with db.connect() as conn:
+        whole = candle_data_hash(conn, [REL], ist(D3, 9, 15), ist(D4, 15, 30))
+    assert whole[1] == 748
+    monkeypatch.setattr(historical, "HASH_BATCH_ROWS", 1)
+    with db.connect() as conn:
+        assert candle_data_hash(conn, [REL], ist(D3, 9, 15), ist(D4, 15, 30)) == whole
