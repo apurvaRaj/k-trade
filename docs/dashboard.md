@@ -14,6 +14,39 @@ uv run algot dashboard serve --env paper                 # http://127.0.0.1:8080
 It refuses to bind to `0.0.0.0` or `::`. Bind to the Tailscale address to reach it over
 Tailscale. Network position is the only authentication in v1.
 
+## Look and interactions
+
+Dark operations console with light glass surfaces (translucent cards, a fine edge highlight,
+opaque data tables for legibility; text meets WCAG AA on every surface). A section rail on the
+left (a scrolling top bar on tablets and phones) with a dot on any section that needs a look;
+a top bar with the day, previous and next day links, the generation time and a read-only chip.
+
+- **Overview:** a system-health band (nine checks restated from the sections, each linking to
+  its section, with one headline verdict), the venture-stop runway (headroom, used share against
+  the 50% and 80% marks, how it is computed), and today's counts.
+- **Session timeline:** market hours, engine runs, Kite login, universe build, positions as
+  spans, orders and events on one axis, with a key and a text description of every mark.
+- **Sections:** positions and orders (fill bars), Kite login (token life used) and session,
+  P&L by day as a bar chart plus the full ledger, incidents (events filter), universe
+  (members against exclusions, reasons by count), data and recording health, disk.
+
+Every figure in a chart or tile is also in a table or list on the page. Badge colours
+(`ui.tone`) and bar thresholds (venture stop amber at 50% used, red at 80%; disk amber at 75%,
+red at 90%; token life amber at 75%) are visual only, not system limits. States are shown with
+shapes and words as well as colour. Wide tables scroll sideways inside their card, with an edge
+shade showing there is more; on phones positions, events and compliance rows become cards.
+
+**JavaScript is optional progressive enhancement.** One small inline script adds column sort,
+the events and members filter, the "x min ago" counter, the current section in the rail, the
+`[` / `]` keys for the previous and next day, `/` to filter, and an opt-in "Auto-refresh 60 s"
+switch that reloads the same GET URL (its on/off state is the only thing kept in
+`localStorage`). It never fetches, never evaluates text and never writes HTML from data. With
+JavaScript off the page shows every value and stays fully usable. There are no buttons or forms
+that act on trading, no external fonts, scripts, images or icons (system fonts, inline SVG), and
+motion is limited to short hover and state transitions, switched off under
+`prefers-reduced-motion`. The static export leaves out the day links and auto-refresh and says
+it is a snapshot.
+
 ## Database access
 
 Set `ALGOT_DATABASE_URL` to a login user that has been granted `algot_dashboard` (migration
