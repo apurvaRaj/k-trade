@@ -61,6 +61,7 @@ alerts:                       # FR-14; Telegram needs ALGOT_TELEGRAM_BOT_TOKEN a
   telegram_chat_id: null      # set ALGOT_TELEGRAM_CHAT_ID on the server instead (public repo)
   telegram_commands: true     # /kill /flatten /pause /status /login from that chat only (docs/alerts.md)
   kite_login_inbox: var/login-inbox/kite-request.txt   # Telegram /login drop file (ADR-0026)
+  server_stop_inbox: var/login-inbox/server-stop.txt   # Telegram /stopserver drop file (ADR-0028)
   poll_seconds: 2
   max_attempts: 10
   backoff_seconds: 5

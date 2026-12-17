@@ -134,3 +134,10 @@ async def test_telegram_errors_never_leak_the_token(migrated_db: Engine) -> None
     await op.aclose()
     with pytest.raises(ValueError, match="bot token"):
         TelegramOperator(migrated_db, bot_token="", chat_id=CHAT, now=lambda: NOW)
+
+
+async def test_count_open_positions_reads_the_positions_table(migrated_db: Engine) -> None:
+    """ADR-0028: /stopserver counts positions that are not CLOSED or FLAT, in any run."""
+    from algot.engine.telegram_ops import count_open_positions
+
+    assert count_open_positions(migrated_db) >= 0

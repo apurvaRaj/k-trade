@@ -1,0 +1,11 @@
+# Starts algot-server-stop.service when the engine drops a /stopserver request from Telegram
+# (ADR-0028). The engine has already checked that no position is open.
+[Unit]
+Description=AlgoT: watch for a server stop request from Telegram
+
+[Path]
+PathChanged=@HOST_DIR@/login-inbox/server-stop.txt
+Unit=algot-server-stop.service
+
+[Install]
+WantedBy=paths.target

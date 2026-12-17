@@ -228,6 +228,7 @@ def build_engine_app(settings: Settings) -> EngineApp:
             now=clock.now,
             kite_api_key=secrets.kite_api_key.get_secret_value() if secrets.kite_api_key else None,
             login_inbox=Path(alerts.kite_login_inbox),
+            server_stop_inbox=Path(alerts.server_stop_inbox),
         )
     trading = settings.config.environment in ("paper", "live")
     if not trading:

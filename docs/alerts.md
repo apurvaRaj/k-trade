@@ -55,6 +55,7 @@ off does not fire the next morning): send it again.
 | `/status` | next-session block, today's kills, pauses and breakers, recent commands, last reconciliation, unsent alerts |
 | `/login` | the Kite login link (also sent by the watchdog at 08:40 on a trading day without a login) |
 | `/login <address>` | hand over the address Zerodha sent you to after logging in; the server swaps it for the day's token |
+| `/stopserver [force]` | stop the EC2 server (ADR-0028; see "Start and stop the server" below) |
 
 `resume` and `unblock` raise risk, so they stay on the server's CLI. The bot answers "queued"
 and then the engine's result (DONE or REJECTED) within about 10 seconds.
@@ -85,6 +86,67 @@ The request token in the chat is single-use and expires within minutes; nothing 
 the login (password, TOTP, access token) passes through Telegram.
 
 Check on the server: `journalctl -u algot-kite-login -n 20`.
+
+## Start and stop the server (ADR-0028)
+
+| Where | Command | Effect |
+|---|---|---|
+| AlgoT bot (on the server) | `/stopserver` | stops the server if no position is open, it is not a weekday 09:00 to 15:40 IST, and no backup, pre-open step, Kite login or jobs run (backtest, data load) is busy |
+| AlgoT bot | `/stopserver force` | the same, without the market-hours and busy checks. **Never** while a position is open: `/flatten` first |
+| Power bot (AWS Lambda) | `/startserver` | starts the server if it is stopped; about 2 minutes to boot, then the engine and database start by themselves |
+| Power bot | `/server` | running, stopped, pending or stopping |
+
+The server tells you "Stopping the server now" before it goes, or why it refused. The
+weekday schedule (08:30 start, 17:00 stop) is unchanged. A server you start in the evening or
+at a weekend runs, and bills, until you send `/stopserver`.
+
+### Setup, part 1: `/stopserver` (about 5 minutes, AWS console)
+
+1. IAM > Roles > `algot-backup-writer` > Add permissions > Create inline policy > JSON.
+   Paste `deploy/aws/self-stop-policy.json`, replacing `ACCOUNT_ID` with the 12-digit account
+   number (no dashes) and `INSTANCE_ID` with `i-0825d9c228688dc8a`. Name it
+   `algot-self-stop`.
+2. Deploy this version after a close (docs/deploy.md): rebuild the image, `up -d engine`, and
+   `sudo deploy/systemd/install.sh` (adds `algot-server-stop.path`).
+3. Test outside market hours with nothing running: send `/stopserver` to the AlgoT bot.
+
+### Setup, part 2: `/startserver` (about 15 minutes, AWS console and Telegram)
+
+1. **New bot.** In Telegram, @BotFather > `/newbot`, for example "AlgoT Power"
+   (`<something>_power_bot`). Keep its token on your phone; it is used once, in step 5, and
+   never goes into the Lambda, the server or a chat with Claude.
+2. **Secret.** Make a random string of 32 to 64 letters, digits, `_` or `-` (a password
+   manager's generator is fine). It goes in step 3 and step 5 only.
+3. **Function.** Lambda (region Asia Pacific (Mumbai) ap-south-1) > Create function > Author
+   from scratch, name `algot-power-bot`, runtime Python 3.12, architecture arm64, new role
+   with basic Lambda permissions. Then:
+   - Code: replace `lambda_function.py` with `deploy/aws/power-bot/lambda_function.py` from
+     the repository and Deploy. The handler stays `lambda_function.lambda_handler`.
+   - Configuration > Environment variables: `INSTANCE_ID` = `i-0825d9c228688dc8a`,
+     `ALLOWED_CHAT_ID` = your chat id (the value of `ALGOT_TELEGRAM_CHAT_ID` in
+     `/srv/algot/telegram.env`; the same for every bot you talk to), `WEBHOOK_SECRET` = the
+     string from step 2.
+   - Configuration > General: timeout 10 seconds.
+   - Configuration > Concurrency: reserved concurrency 1.
+4. **Permission and URL.**
+   - Configuration > Permissions > the role name > Add permissions > Create inline policy >
+     JSON: paste `deploy/aws/power-bot/lambda-policy.json` with `ACCOUNT_ID` and
+     `INSTANCE_ID` filled in. Name it `algot-power-bot-ec2`.
+   - Configuration > Function URL > Create function URL, auth type **NONE** (the secret
+     header is the check). Copy the URL.
+5. **Webhook.** Open this in your own browser, on one line, with your values (the bot token
+   is only in your browser's address bar):
+   `https://api.telegram.org/bot<POWER_BOT_TOKEN>/setWebhook?url=<FUNCTION_URL>&secret_token=<SECRET>&allowed_updates=["message"]`.
+   It should answer `"ok":true`. `.../getWebhookInfo` shows the last error, if any.
+6. **Test.** Open the power bot, press Start (it only lists the commands), send `/server`,
+   then `/startserver` while the server is stopped.
+
+**If it does not answer:** `getWebhookInfo` with "403" means the secret differs between step 3
+and step 5, or the function URL's resource policy lacks `lambda:InvokeFunctionUrl` and
+`lambda:InvokeFunction` for everyone (the console adds both for auth NONE). "EC2 refused:
+ClientError" means the inline policy's account or instance id is wrong; if the server's disk
+is encrypted with your own KMS key, the role also needs `kms:CreateGrant` on that key. The
+function's log is in CloudWatch, `/aws/lambda/algot-power-bot`.
 
 ## Dead-man's switch (optional, for "server did not start")
 
