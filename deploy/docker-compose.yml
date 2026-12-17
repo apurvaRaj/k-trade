@@ -66,6 +66,9 @@ services:
       # survive a container re-create. logs/ must belong to uid 10001, like data/ and kite/.
       - ${ALGOT_HOST_DIR:-../var}/logs:/app/var/logs
       - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite:ro
+      # Telegram /login drop folder (ADR-0026, alerts.kite_login_inbox): the engine writes the
+      # address Zerodha redirected to; the jobs container exchanges it. uid 10001, mode 0700.
+      - ${ALGOT_HOST_DIR:-../var}/login-inbox:/app/var/login-inbox
       # Raw tick recordings (paper.record_ticks) land in data/ticks on the host disk.
       - ${ALGOT_HOST_DIR:-../var}/data:/app/var/data
     depends_on:
@@ -86,8 +89,9 @@ services:
   #                         mounted. Root-only (0600) on the server; never in git.
   #   kite-api-key.env      ALGOT_KITE_API_KEY only, for the engine service. Root-only (0600).
   #   kite/kite-token.env   the day's ALGOT_KITE_ACCESS_TOKEN, written by `kite login`.
+  #   login-inbox/          Telegram /login requests (ADR-0026), deploy/kite-login-inbox.sh.
   #   data/                 tick recordings, NSE downloads and reports (market_data.data_dir).
-  # kite/ and data/ must exist and belong to uid 10001 (the image's algot user).
+  # kite/, login-inbox/ and data/ must exist and belong to uid 10001 (the image's algot user).
   jobs:
     build:
       context: ..
@@ -109,6 +113,7 @@ services:
     volumes:
       - ${ALGOT_HOST_DIR:-../var}/data:/app/var/data
       - ${ALGOT_HOST_DIR:-../var}/kite:/app/var/kite
+      - ${ALGOT_HOST_DIR:-../var}/login-inbox:/app/var/login-inbox
     depends_on:
       postgres:
         condition: service_healthy
