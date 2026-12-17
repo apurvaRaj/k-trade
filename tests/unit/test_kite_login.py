@@ -71,3 +71,57 @@ def test_login_needs_key_and_secret(
     monkeypatch.delenv("ALGOT_KITE_API_SECRET", raising=False)
     assert _login(tmp_path / "t.env") == 2
     assert "ALGOT_KITE_API_SECRET" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- --request-file (ADR-0026)
+
+
+def _login_from(path: Path, request: Path) -> int:
+    args = ["kite", "login", "--env", "paper", "--config-dir", str(CONFIG_DIR)]
+    return main([*args, "--token-file", str(path), "--request-file", str(request)])
+
+
+@pytest.mark.usefixtures("keys")
+def test_request_file_login_uses_and_deletes_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(login_cli, "exchange_request_token", lambda k, s, r: f"day{k}{s}{r}")
+    monkeypatch.setattr(login_cli, "getpass", lambda prompt: pytest.fail("must not prompt"))
+    request = tmp_path / "kite-request.txt"
+    request.write_text("https://x.invalid/?request_token=tok9&status=success\n")
+    path = tmp_path / "kite-token.env"
+    assert _login_from(path, request) == 0
+    assert path.read_text() == "ALGOT_KITE_ACCESS_TOKEN=daykeysectok9\n"
+    assert not request.exists()
+    out = capsys.readouterr()
+    assert "daykeysec" not in out.out + out.err
+    assert "kite.zerodha.com" not in out.out  # no instructions for a person
+
+
+@pytest.mark.usefixtures("keys")
+def test_request_file_missing_bad_or_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "kite-token.env"
+    request = tmp_path / "kite-request.txt"
+    assert _login_from(path, request) == 2
+    assert "no login request" in capsys.readouterr().err
+
+    request.write_text("https://x.invalid/?status=success")
+    assert _login_from(path, request) == 1
+    assert "no request_token" in capsys.readouterr().err
+    assert not request.exists()
+
+    request.write_text("x" * 5000)
+    assert _login_from(path, request) == 2
+    assert not request.exists()
+
+    def refuse(k: str, s: str, r: str) -> str:
+        raise AuthError("refused")
+
+    monkeypatch.setattr(login_cli, "exchange_request_token", refuse)
+    request.write_text("tok9\n")
+    assert _login_from(path, request) == 1
+    assert capsys.readouterr().err.endswith("Kite error: refused\n")
+    assert not request.exists()
+    assert not path.exists()

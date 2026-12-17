@@ -185,6 +185,10 @@ class AlertsConfig(_Section):
     telegram_chat_id: str | None = None
     # Accept /kill, /flatten, /pause and /status from that chat (engine.telegram_ops).
     telegram_commands: bool = True
+    # Telegram /login (ADR-0026): the engine drops the address Zerodha redirected to here; a
+    # host unit (algot-kite-login.path) exchanges it in the jobs container, which holds the API
+    # secret. Relative to the working directory, like paper.kite_session_file.
+    kite_login_inbox: str = "var/login-inbox/kite-request.txt"
     poll_seconds: float = Field(default=2, gt=0)
     max_attempts: int = Field(default=10, ge=1)
     backoff_seconds: float = Field(default=5, gt=0)  # doubles per attempt

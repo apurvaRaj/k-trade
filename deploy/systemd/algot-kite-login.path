@@ -1,0 +1,11 @@
+# Starts algot-kite-login.service when the engine drops a Kite login request from Telegram
+# (/login <address>, ADR-0026). The login itself stays manual on Zerodha's page.
+[Unit]
+Description=AlgoT: watch for a Kite login request from Telegram
+
+[Path]
+PathChanged=@HOST_DIR@/login-inbox/kite-request.txt
+Unit=algot-kite-login.service
+
+[Install]
+WantedBy=paths.target
