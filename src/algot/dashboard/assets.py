@@ -522,6 +522,23 @@ table.stack td:first-child{font-size:var(--fs-b)}
 .pchart{height:160px}
 footer{padding:var(--s2) var(--s4) var(--s6)}}
 
+/* stock charts */
+.sc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:var(--s4)}
+.sc-card{min-width:0;padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.03);
+border:1px solid rgba(255,255,255,.08)}
+.sc-card h3{margin:0 0 6px}
+.sc{display:block;width:100%;height:auto}
+.sc .grid{stroke:rgba(255,255,255,.07);stroke-width:1}
+.sc .ax{fill:var(--text-3);font:10px var(--sans)}
+.sc .cu line,.sc .cu rect{stroke:var(--up);fill:var(--up)}
+.sc .cd line,.sc .cd rect{stroke:var(--down);fill:var(--down)}
+.sc .cu line,.sc .cd line{stroke-width:1}
+.sc .vwap{fill:none;stroke:var(--warn);stroke-width:1.2;opacity:.85}
+.sc line.ln-entry{stroke:var(--accent);stroke-width:1;stroke-dasharray:2 3}
+.sc line.ln-stop{stroke:var(--warn);stroke-width:1;stroke-dasharray:6 4}
+.sc .fill{stroke:#000;stroke-width:.6}.sc .fb{fill:var(--accent)}.sc .fs{fill:var(--text)}
+.note{color:var(--text-3);font-size:var(--fs-s);margin:0 0 var(--s3)}
+
 /* motion */
 @media (prefers-reduced-motion:no-preference){
 .live .orb.good{animation:breathe 2.8s ease-in-out infinite}

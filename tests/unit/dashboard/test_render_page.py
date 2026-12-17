@@ -17,6 +17,58 @@ def _t(h: int, m: int) -> datetime:
     return datetime.combine(DAY, time(h, m), tzinfo=IST)
 
 
+def _bar(h: int, m: int, o: float, c: float) -> dict:
+    return {
+        "ts": _t(h, m),
+        "open": Decimal(str(o)),
+        "high": Decimal(str(max(o, c) + 0.5)),
+        "low": Decimal(str(min(o, c) - 0.5)),
+        "close": Decimal(str(c)),
+        "volume": 1000,
+    }
+
+
+def _charts_section() -> dict:
+    return {
+        "symbols": [
+            {
+                "symbol": "TCS<b>",
+                "bars": [_bar(9, 16, 100, 101), _bar(9, 17, 101, 100)],
+                "fills": [],
+                "positions": [
+                    {
+                        "side": "LONG",
+                        "state": "CLOSED",
+                        "net_qty": 0,
+                        "avg_entry": Decimal("100"),
+                        "net_pnl": Decimal("-12"),
+                    }
+                ],
+                "working": [],
+            },
+            {
+                "symbol": "INFY",
+                "bars": [_bar(10, 2, 1900, 1898), _bar(10, 3, 1898, 1895), _bar(10, 4, 1895, 1896)],
+                "fills": [
+                    {"ts": _t(10, 2), "price": Decimal("1900"), "signed_qty": -50, "leg": "ENTRY"},
+                    {"ts": _t(10, 4), "price": Decimal("1896"), "signed_qty": 10, "leg": "STOP"},
+                ],
+                "positions": [
+                    {
+                        "side": "SHORT",
+                        "state": "OPEN",
+                        "net_qty": -40,
+                        "avg_entry": Decimal("1900"),
+                        "net_pnl": None,
+                    }
+                ],
+                "working": [{"leg": "STOP", "limit_price": Decimal("1910")}],
+            },
+        ],
+        "truncated": True,
+    }
+
+
 def _sections() -> dict[str, dict]:
     ledger = [
         {"trade_date": DAY, "run_mode": "paper", "trades": 3, "net_pnl_est": Decimal("716.30")},
@@ -96,6 +148,7 @@ def _sections() -> dict[str, dict]:
                 }
             ],
         },
+        "stock_charts": _charts_section(),
         "incidents": {
             "alerts": [{"severity": "WARN", "status": "PENDING", "n": 1}],
             "reconciliations": [
@@ -161,7 +214,7 @@ def test_all_sections_erroring_still_renders() -> None:
     sections = {name: {"error": "OperationalError"} for name in render.ORDER}
     html = render.page(DAY, NOW, sections)
     assert html.count("unavailable (OperationalError)") >= len(render.ORDER)
-    assert "9 problems" in html
+    assert f"{len(render.ORDER)} problems" in html
     html = render.page(DAY, NOW, {})  # sections missing entirely
     assert "unavailable (missing)" in html
 
@@ -218,3 +271,40 @@ def test_export_index_page_links_days_and_is_static() -> None:
     assert "<script" not in html
     assert "/?day=" not in html
     assert "Read only. Generated 15 Dec 2026 14:02:10 IST." in html
+
+
+def test_stock_chart_draws_candles_fills_vwap_and_lines() -> None:
+    item = _charts_section()["symbols"][1]
+    svg = charts.stock_chart(item, DAY)
+    assert svg.startswith("<svg")
+    assert svg.count('class="cd"') == 2
+    assert svg.count('class="cu"') == 1
+    assert 'class="fill fs"' in svg
+    assert 'class="fill fb"' in svg
+    assert 'class="vwap"' in svg
+    assert 'class="ln-entry"' in svg
+    assert 'class="ln-stop"' in svg
+    assert "Sell 50 at 1,900" in svg
+    assert 'aria-label="INFY: 3 one-minute bars' in svg
+
+
+def test_stock_chart_without_bars_and_escaping() -> None:
+    assert "No one-minute bars" in charts.stock_chart({"symbol": "X", "bars": []}, DAY)
+    assert charts.bar_summary({"bars": []}) == {}
+    item = _charts_section()["symbols"][0]
+    svg = charts.stock_chart(item, DAY)
+    assert "TCS<b>" not in svg
+    assert "TCS&lt;b&gt;" in svg
+    summary = charts.bar_summary(_charts_section()["symbols"][1])
+    assert summary["bars"] == 3
+    assert summary["last"] == Decimal("1896")
+
+
+def test_stock_charts_section_puts_open_positions_first() -> None:
+    html = render.page(DAY, NOW, _sections())
+    assert "Traded stocks: one-minute charts" in html
+    assert html.index('aria-label="INFY"') < html.index("TCS&lt;b&gt;")
+    assert "Showing the first 2 stocks traded" in html
+    empty = _sections()
+    empty["stock_charts"] = {"symbols": []}
+    assert "No stock was traded on this day." in render.page(DAY, NOW, empty)

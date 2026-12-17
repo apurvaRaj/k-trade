@@ -60,6 +60,7 @@ TITLES = {
     "pnl": "P&L and venture stop (Rs)",
     "universe": "Universe and exclusions",
     "positions_orders": "Positions and orders",
+    "stock_charts": "Traded stocks: one-minute charts",
     "incidents": "Incidents, alerts, reconciliation",
     "data_health": "Data and recording health",
     "disk": "Disk (host running the dashboard)",
@@ -70,6 +71,7 @@ ORDER = (
     "pnl",
     "universe",
     "positions_orders",
+    "stock_charts",
     "incidents",
     "data_health",
     "disk",
@@ -78,6 +80,7 @@ ORDER = (
 NAV = (
     ("overview", "Overview", "pulse", ()),
     ("positions_orders", "Trading", "layers", ("positions_orders",)),
+    ("stock_charts", "Charts", "chart", ("stock_charts",)),
     ("session", "Session", "key", ("status", "kite_login")),
     ("pnl", "P&L", "chart", ("pnl",)),
     ("incidents", "Incidents", "bell", ("incidents",)),
@@ -90,6 +93,7 @@ SECTION_ICON = {
     "pnl": "chart",
     "universe": "grid",
     "positions_orders": "layers",
+    "stock_charts": "chart",
     "incidents": "bell",
     "data_health": "db",
     "disk": "disk",
@@ -245,6 +249,56 @@ def _positions_orders(s: Section, day: date, now: datetime) -> tuple[str, str]:
     return body, f"{n_open} open · {len(orders)} orders"
 
 
+def _stock_charts(s: Section, day: date, now: datetime) -> tuple[str, str]:
+    symbols = s.get("symbols") or []
+    if not symbols:
+        return '<p class="empty">No stock was traded on this day.</p>', "0 stocks"
+    open_first = sorted(
+        symbols,
+        key=lambda i: (
+            not any(str(p.get("state", "")).upper() == "OPEN" for p in i.get("positions") or [])
+        ),
+    )
+    cards = []
+    for item in open_first:
+        sym = escape(str(item.get("symbol", "")))
+        summary = charts.bar_summary(item)
+        last = summary.get("last")
+        facts: dict[str, Any] = dict(summary)
+        pos = (item.get("positions") or [None])[-1]
+        if pos:
+            facts["position"] = (
+                f"{fmt(pos.get('side'))} {fmt(pos.get('net_qty'))} at {fmt(pos.get('avg_entry'))}, "
+                f"{fmt(pos.get('state'))}"
+            )
+            qty, entry = pos.get("net_qty"), pos.get("avg_entry")
+            if (
+                str(pos.get("state", "")).upper() == "OPEN"
+                and is_num(qty)
+                and is_num(entry)
+                and is_num(last)
+            ):
+                facts["unrealised_before_charges"] = (last - entry) * qty
+            else:
+                facts["net_pnl"] = pos.get("net_pnl")
+        cards.append(
+            f'<article class="card sc-card" aria-label="{sym}"><h3>{sym}</h3>'
+            f"{charts.stock_chart(item, day)}{_facts(facts, day)}</article>"
+        )
+    note = (
+        '<p class="note">Closed one-minute bars from the database, so a chart trails the market '
+        "by about a minute. Triangles are fills (up = buy, down = sell), the dotted line is the "
+        "entry, the dashed line a working exit order and the thin line the day's VWAP.</p>"
+    )
+    more = (
+        f'<p class="note">Showing the first {len(symbols)} stocks traded; the rest are in the '
+        "orders table.</p>"
+        if s.get("truncated")
+        else ""
+    )
+    return note + f'<div class="sc-grid">{"".join(cards)}</div>' + more, f"{len(symbols)} stocks"
+
+
 def _incidents(s: Section, day: date, now: datetime) -> tuple[str, str]:
     alerts, recs, events = (
         s.get("alerts") or [],
@@ -324,6 +378,7 @@ RENDER = {
     "pnl": _pnl,
     "universe": _universe,
     "positions_orders": _positions_orders,
+    "stock_charts": _stock_charts,
     "incidents": _incidents,
     "data_health": _data,
     "disk": _disk,
@@ -540,6 +595,7 @@ def page(day: date, now: datetime, sections: dict[str, Section], *, static: bool
         "</div></section>",
         _timeline(sections, day, now),
         _section("positions_orders", sections, day, now, "s12"),
+        _section("stock_charts", sections, day, now, "s12"),
         '<div class="sub s12" id="session">',
         _section("kite_login", sections, day, now, "s4"),
         _section("status", sections, day, now, "s8"),
