@@ -118,7 +118,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Skip the Kite morning cross-check of the F&O list ("not now") | Build it | Not worth it yet (oms.md P2) |
 | Paper equals live except order placement (rule 11) | Paper-only shortcuts | Paper results must mean something for live |
 | Flatten 15:10, alert 15:15, order window end 15:20 unchanged | Move them for the 15:15 window | Zerodha's square-off is 15:10 on 3 Aug, 15:12 from about 10 Aug, 15:25 from 7 Dec; the bot closes everything from 15:10 anyway |
-| Kite login stays manual | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020) |
+| Kite login stays manual; from the phone via Telegram `/login` (17 Dec, ADR-0026) | Automate with password and 2FA | Would mean storing them (ADR-0012, ADR-0020); Zerodha says the exchange requires a manual daily login |
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
 | Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Recording decided 13 Dec:** Mona Lisa: "everything should be recorded and auditable", and answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?", so `paper.record_ticks` is true in `config/base.yaml` (merging PR 35 switches it on without Zerodha's confirmation). **Still open:** whether it drops the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days); keep them in M5 until Raj says |
 | Read-only dashboard, built as ADR-0024 (no buttons; kill, pause and flatten stay in Telegram and `algot ops`) | Control console | Smaller risk surface; separate process and SELECT-only role |
@@ -137,7 +137,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 ## Database and integrations
 
 - **Kite Connect** (`src/algot/broker/kite.py`, `https://api.kite.trade`, `wss://ws.kite.trade`):
-  daily manual login (`algot kite login --token-file`, or `Kite-Login.cmd` on Raj's PC, 08:35 to 08:45 IST; token valid until about 06:00 next day, accepted only if written after 06:00 that day),
+  daily manual login (`algot kite login --token-file`, `Kite-Login.cmd` on Raj's PC, or the phone via Telegram `/login`, ADR-0026; 08:35 to 08:45 IST; token valid until about 06:00 next day, accepted only if written after 06:00 that day),
   historical candles, instrument master, tick feed (read only). No order adapter. Request rates
   come from `rate_limits` in `config/base.yaml` (8 orders/s, ceiling 9 in code; Kite allows 10/s,
   200/min). Docs: <https://kite.trade/docs/connect/v3/>.

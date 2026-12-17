@@ -14,7 +14,16 @@ Only commands that **reduce** risk are accepted from a phone:
 | ``/flatten [reason]`` | ``flatten``: exit everything, pause entries |
 | ``/pause [reason]`` | ``pause``: no new entries |
 | ``/status`` | blocks, breakers, recent commands and unsent alerts |
+| ``/login`` | the Kite login link (ADR-0026) |
+| ``/login <address>`` | hand the address Zerodha redirected to over for the day's token |
 | ``/help`` | this list |
+
+``/login`` lowers no limit: Raj still logs in by hand on Zerodha's own page (the exchange asks
+for a manual login every day). The engine has no API secret, so it only checks the address
+holds a ``request_token`` and drops it in ``alerts.kite_login_inbox``; a host unit exchanges
+it in the jobs container and reports the outcome by Telegram (``deploy/kite-login-inbox.sh``).
+A message that is just the redirect address, without ``/login``, is taken the same way. The
+request token is single-use, lasts minutes and is never logged.
 
 ``resume`` and ``unblock`` raise risk and stay on the server's CLI. Messages from any other
 chat are ignored, and a message older than ``max_age`` (default 2 minutes, for example one
@@ -26,16 +35,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
 from sqlalchemy import Engine
 
 from algot.alerts.sender import TELEGRAM_API
+from algot.broker.kite import login_url, parse_request_token
+from algot.broker.marketdata import AuthError
 from algot.engine.commands import command_status, submit_command
 from algot.engine.ops_cli import ops_status
 
@@ -49,6 +62,7 @@ HELP = (
     "/flatten [reason] - exit all positions, pause entries\n"
     "/pause [reason] - no new entries\n"
     "/status - blocks, breakers, recent commands, unsent alerts\n"
+    "/login - Kite login link; then send /login <address you land on>\n"
     "resume and unblock are only on the server: algot ops resume|unblock"
 )
 
@@ -83,6 +97,16 @@ def format_status(status: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def write_login_request(path: Path, request_token: str) -> None:
+    """Replace ``path`` atomically with the request token, readable by its owner only."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(request_token + "\n")
+    tmp.replace(path)
+
+
 class TelegramOperator:
     def __init__(
         self,
@@ -96,6 +120,8 @@ class TelegramOperator:
         poll_timeout: int = 25,
         result_wait_seconds: float = 10,
         error_backoff_seconds: float = 30,
+        kite_api_key: str | None = None,
+        login_inbox: Path | None = None,
     ) -> None:
         if not bot_token or not chat_id:
             raise ValueError("Telegram commands need a bot token and a chat id")
@@ -109,6 +135,8 @@ class TelegramOperator:
         self.result_wait = result_wait_seconds
         self.error_backoff = error_backoff_seconds
         self.offset: int | None = None
+        self.kite_api_key = kite_api_key or None
+        self.login_inbox = login_inbox
 
     async def _call(self, method: str, payload: dict[str, Any]) -> Any:
         try:
@@ -146,7 +174,12 @@ class TelegramOperator:
         return handled
 
     async def handle(self, msg: dict[str, Any]) -> None:
-        parsed = parse_command(str(msg.get("text") or ""))
+        text = str(msg.get("text") or "")
+        parsed = parse_command(text)
+        if parsed is None and "request_token=" in text:
+            parsed = ("login", text.strip()[:2000])  # the redirect address pasted on its own
+        elif parsed is not None and parsed[0] == "login":
+            parsed = ("login", text.strip().partition(" ")[2].strip()[:2000])
         if parsed is None:
             await self.reply(HELP)
             return
@@ -158,12 +191,50 @@ class TelegramOperator:
         if name == "status":
             status = await asyncio.to_thread(ops_status, self.db)
             await self.reply(format_status(status))
+        elif name == "login":
+            await self._login(reason)
         elif name in PHONE_COMMANDS:
             await self._submit(name, reason)
         elif name in CLI_ONLY:
             await self.reply(f"/{name} raises risk and is only on the server: algot ops {name}")
         else:
             await self.reply(HELP)
+
+    async def _login(self, address: str) -> None:
+        if not address:
+            if self.kite_api_key is None:
+                await self.reply("/login: the engine has no Kite API key; use Kite-Login.cmd.")
+                return
+            await self.reply(
+                "Kite login:\n"
+                f"{login_url(self.kite_api_key)}\n\n"
+                "1. Open the link and log in on Zerodha's page (password and TOTP).\n"
+                "2. The page you land on may not load. That is expected.\n"
+                "3. Copy its whole address and send it here within 2 minutes:\n"
+                "/login <address>"
+            )
+            return
+        if self.login_inbox is None or not self.login_inbox.parent.is_dir():
+            await self.reply(
+                "/login is not set up on the server (no login inbox folder); use Kite-Login.cmd."
+            )
+            return
+        try:
+            request_token = parse_request_token(address)
+        except AuthError:
+            await self.reply(
+                "/login: no request_token in that address. Send the whole address "
+                "of the page Zerodha sent you to after logging in."
+            )
+            return
+        try:
+            await asyncio.to_thread(write_login_request, self.login_inbox, request_token)
+        except OSError as exc:
+            log.error("telegram: could not write the Kite login request: %s", type(exc).__name__)
+            await self.reply("/login: could not hand the login to the server; use Kite-Login.cmd.")
+            return
+        log.warning("telegram: Kite login request received; handed to the host")
+        await self.reply("Got it. Logging in to Kite; the result follows in about a minute.")
 
     async def _submit(self, name: str, reason: str) -> None:
         params = {"reason": reason or f"telegram /{name}"}
@@ -199,4 +270,4 @@ class TelegramOperator:
         await self._client.aclose()
 
 
-__all__ = ["HELP", "TelegramOperator", "format_status", "parse_command"]
+__all__ = ["HELP", "TelegramOperator", "format_status", "parse_command", "write_login_request"]

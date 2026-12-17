@@ -93,6 +93,29 @@ def test_healthy_morning_sends_one_ready_message(box: Box) -> None:
     assert box.run(_epoch(8, 57)) == []  # only once a day
 
 
+def test_morning_login_prompt_sends_the_link_once_before_the_deadline(box: Box) -> None:
+    (box.host / "kite-api-key.env").write_text("ALGOT_KITE_API_KEY=abc123\n")
+    box.touch(box.host / "kite" / "kite-token.env", _epoch(8, 40) - 86400)  # yesterday's
+    box.touch(box.host / "logs" / "engine.log", _epoch(8, 40))
+    sent = box.run(_epoch(8, 40))
+    assert len(sent) == 1
+    assert sent[0].startswith("INFO|Kite login for today: ")
+    assert "https://kite.zerodha.com/connect/login?v=3&api_key=abc123" in sent[0]
+    box.touch(box.host / "logs" / "engine.log", _epoch(8, 45))
+    assert box.run(_epoch(8, 45)) == []  # once a day
+
+
+def test_no_login_prompt_after_a_login_or_without_a_key(box: Box) -> None:
+    box.touch(box.host / "kite" / "kite-token.env", _epoch(8, 38))
+    box.touch(box.host / "logs" / "engine.log", _epoch(8, 40))
+    assert box.run(_epoch(8, 40)) == []
+    box.touch(box.host / "kite" / "kite-token.env", _epoch(8, 30) - 86400)
+    box.touch(box.host / "logs" / "engine.log", _epoch(8, 40))
+    sent = box.run(_epoch(8, 41))
+    assert len(sent) == 1
+    assert "send /login to the bot for the link" in sent[0]
+
+
 def test_missing_kite_login_alerts_once_then_resolves(box: Box) -> None:
     box.touch(box.host / "kite" / "kite-token.env", _epoch(8, 40) - 86400)  # yesterday's
     box.touch(box.host / "logs" / "engine.log", _epoch(8, 50))

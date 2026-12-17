@@ -38,7 +38,7 @@ deliberately not here. Ask Raj or read the AWS console.
 |---|---|---|
 | 08:30 | Instance starts | EventBridge |
 | 08:35 | NSE files load: calendar, ban list, price bands (last 5 sessions), ASM/GSM from the NSE archive, F&O membership of the previous session (about 4 min) | systemd timer |
-| 08:35 to 08:45 | **Kite login**, once a day, manual (ADR-0012, ADR-0020), by `Kite-Login.cmd` on Raj's PC (not in the repository). Not before about 08:35 (the instrument list may be stale). The token is accepted only if written after 06:00 IST. The token file change triggers instruments-sync and the previous session's candle backfill (about 2 min) | Raj |
+| 08:35 to 08:45 | **Kite login**, once a day, manual (ADR-0012, ADR-0020, ADR-0026): on the phone from the bot's 08:40 link, sending the address back with `/login <address>` ([alerts.md](alerts.md)), or by `Kite-Login.cmd` on Raj's PC (not in the repository). Not before about 08:35 (the instrument list may be stale). The token is accepted only if written after 06:00 IST. The token file change triggers instruments-sync and the previous session's candle backfill (about 2 min) | Raj |
 | 09:00 | Engine builds the universe from the database and fails closed | engine |
 | 09:15 | Live tick feed starts | engine |
 | 15:10 / 15:15 / 15:20 | Flatten starts / alert if still open / no more orders | engine |
@@ -128,4 +128,4 @@ calculation, not a measurement: check the first day's file size and update this 
   (`tick_recording_stopped`) is raised and trading continues. Recording never stops trading.
 - Nothing deletes old files. Monitor with `df -h /srv/algot` and `du -sh /srv/algot/data/ticks`
   each week; copy old `.gz` files off the server (or delete them) before the disk fills.
-- Kite's login is manual by design; automating it means storing the password and 2FA.
+- Kite's login is manual by design; automating it means storing the password and 2FA. From the phone it goes through Telegram (ADR-0026); the API secret stays in the jobs container.

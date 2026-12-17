@@ -143,3 +143,20 @@ def test_jobs_container_has_a_memory_cap() -> None:
     assert jobs["mem_limit"] == "3g"
     assert jobs["memswap_limit"] == jobs["mem_limit"]
     assert "mem_limit" not in _services()["engine"]
+
+
+def test_telegram_login_inbox_is_shared_by_engine_and_jobs_and_watched() -> None:
+    """ADR-0026: the engine (no API secret) drops the request; the jobs container exchanges it."""
+    from algot.settings import AlertsConfig
+
+    inbox = CONTAINER_ROOT / AlertsConfig().kite_login_inbox
+    assert inbox.parent == Path("/app/var/login-inbox")
+    mount = "${ALGOT_HOST_DIR:-../var}/login-inbox:/app/var/login-inbox"
+    assert mount in _services()["engine"]["volumes"]
+    assert mount in _services()["jobs"]["volumes"]
+    assert f"PathChanged=@HOST_DIR@/login-inbox/{inbox.name}" in _unit("algot-kite-login.path")
+    assert "ExecStart=@REPO@/deploy/kite-login-inbox.sh" in _unit("algot-kite-login.service")
+    assert "OnFailure=algot-notify@%n.service" in _unit("algot-kite-login.service")
+    script = (ROOT / "deploy" / "kite-login-inbox.sh").read_text(encoding="utf-8")
+    assert f"--request-file {inbox}" in script
+    assert "algot-kite-login.path" in _unit("install.sh").split("enable --now", 1)[1]

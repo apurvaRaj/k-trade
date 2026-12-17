@@ -1,0 +1,16 @@
+# Finishes a Kite login handed over from Telegram: exchanges the request in the jobs container
+# and reports by Telegram (deploy/kite-login-inbox.sh, ADR-0026). Started by
+# algot-kite-login.path. Installed by deploy/systemd/install.sh, which fills in @REPO@ and @HOST_DIR@.
+[Unit]
+Description=AlgoT Kite login from Telegram (deploy/kite-login-inbox.sh)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+OnFailure=algot-notify@%n.service
+
+[Service]
+Type=oneshot
+Environment=ALGOT_HOST_DIR=@HOST_DIR@
+WorkingDirectory=@REPO@
+ExecStart=@REPO@/deploy/kite-login-inbox.sh
+TimeoutStartSec=5min

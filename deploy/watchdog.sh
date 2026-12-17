@@ -11,6 +11,9 @@
 #                   (the engine logs a heartbeat every minute; silence = hung)
 #   kite-login      trading day, after ALGOT_WATCHDOG_LOGIN_DEADLINE (08:50 IST),
 #                   and no token file written after 06:00 IST today              CRITICAL
+# Before that deadline (from ALGOT_WATCHDOG_LOGIN_PROMPT, 08:35 IST; the first run is 08:40) and
+# with no login yet, it sends one INFO message with the Kite login link for the phone
+# (Telegram /login, ADR-0026). The link holds the API key (from kite-api-key.env), not a secret.
 #   disk            free space under ALGOT_WATCHDOG_MIN_FREE_GB (8)              WARNING
 #                   or under ALGOT_WATCHDOG_CRIT_FREE_GB (3)                     CRITICAL
 #   backup-missing  after 16:30 IST and no verified dump from today             WARNING
@@ -31,6 +34,7 @@ notify="${ALGOT_NOTIFY:-$here/notify.sh}"
 container="${ALGOT_ENGINE_CONTAINER:-algot-engine-1}"
 silent_min="${ALGOT_WATCHDOG_SILENT_MIN:-5}"
 deadline="${ALGOT_WATCHDOG_LOGIN_DEADLINE:-0850}"; deadline_n=$((10#$deadline))
+prompt="${ALGOT_WATCHDOG_LOGIN_PROMPT:-0835}"; prompt_n=$((10#$prompt))
 backup_after="${ALGOT_WATCHDOG_BACKUP_AFTER:-1630}"; backup_after_n=$((10#$backup_after))
 min_free="${ALGOT_WATCHDOG_MIN_FREE_GB:-8}"
 crit_free="${ALGOT_WATCHDOG_CRIT_FREE_GB:-3}"
@@ -104,15 +108,26 @@ print(1 if NseCalendar.load().day(date.fromisoformat(sys.argv[1]), "FO").is_trad
   echo "$trading" >"$state/$today/trading-day"
 fi
 
-# ---- Kite login by the deadline
+# ---- Kite login: the phone prompt, then the deadline
 token_file="$host_dir/kite/kite-token.env"
 login_ok=1
+six_am="$(TZ=Asia/Kolkata date -d "$today 06:00" +%s)"
+mtime="$(stat -c %Y "$token_file" 2>/dev/null || echo 0)"
+login_link() {  # the Kite login address for the phone; empty without the API key file
+  local key
+  key="$(grep -E '^ALGOT_KITE_API_KEY=' "$host_dir/kite-api-key.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d "\"' \r")"
+  [[ "$key" =~ ^[A-Za-z0-9]+$ ]] && printf 'https://kite.zerodha.com/connect/login?v=3&api_key=%s' "$key"
+}
+if [[ "$trading" == 1 && "$hhmm" -ge "$prompt_n" && "$hhmm" -lt "$deadline_n" ]] &&
+  (( mtime < six_am )) && [[ ! -e "$state/$today/login-prompt" ]]; then
+  link="$(login_link)"
+  "$notify" INFO "Kite login for today: ${link:-send /login to the bot for the link} . Log in on Zerodha's page, then send the bot the address you land on: /login <address>" || true
+  : >"$state/$today/login-prompt"
+fi
 if [[ "$trading" == 1 && "$hhmm" -ge "$deadline_n" ]]; then
-  six_am="$(TZ=Asia/Kolkata date -d "$today 06:00" +%s)"
-  mtime="$(stat -c %Y "$token_file" 2>/dev/null || echo 0)"
   if (( mtime < six_am )); then
     login_ok=0
-    raise kite-login CRITICAL "No Kite login today by ${deadline:0:2}:${deadline:2:2} IST. Run Kite-Login.cmd now; the engine builds the universe at 09:00 and trades nothing without it."
+    raise kite-login CRITICAL "No Kite login today by ${deadline:0:2}:${deadline:2:2} IST. Send /login to the bot (or run Kite-Login.cmd) now; the engine builds the universe at 09:00 and trades nothing without it."
   else
     resolve kite-login "Kite login received at $(TZ=Asia/Kolkata date -d "@$mtime" +%H:%M) IST."
   fi

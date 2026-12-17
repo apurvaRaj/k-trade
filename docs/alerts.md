@@ -25,7 +25,9 @@ scripts write them to the journal (`journalctl -t algot-notify`).
 |---|---|---|
 | Server did not start at 08:30 | **no "Ready" message by about 08:55** (the server cannot report its own absence; see "Dead-man's switch") | watchdog |
 | All fine after 08:50 | INFO "Ready: engine running, Kite login 08:41, 31 GB free." once a day | watchdog |
+| Trading day, no Kite login yet at the 08:40 run | INFO "Kite login for today: <link> ..." once (phone login, ADR-0026) | watchdog |
 | No Kite login by 08:50 IST on a trading day | CRITICAL, then INFO when the login arrives | watchdog |
+| Kite login sent with `/login <address>` | INFO "Kite login OK at 08:41 IST", or CRITICAL with Kite's reason | `algot-kite-login` unit |
 | Engine container not running | CRITICAL, then INFO when it runs again | watchdog |
 | Engine container restarted | WARNING (it resumes the day from the database) | watchdog |
 | Engine log silent for 5 minutes (heartbeat is every minute) | CRITICAL: probably hung | watchdog |
@@ -51,6 +53,8 @@ off does not fire the next morning): send it again.
 | `/flatten [reason]` | exit every position, pause entries |
 | `/pause [reason]` | no new entries; positions keep their stops |
 | `/status` | next-session block, today's kills, pauses and breakers, recent commands, last reconciliation, unsent alerts |
+| `/login` | the Kite login link (also sent by the watchdog at 08:40 on a trading day without a login) |
+| `/login <address>` | hand over the address Zerodha sent you to after logging in; the server swaps it for the day's token |
 
 `resume` and `unblock` raise risk, so they stay on the server's CLI. The bot answers "queued"
 and then the engine's result (DONE or REJECTED) within about 10 seconds.
@@ -61,6 +65,26 @@ session code in paper and live (rule 11); `/kill` and `/flatten` make the sessio
 positions through the OMS. Nothing new talks to the broker. The bot runs inside the engine
 process, so commands work only while the engine runs, which is also the only time there is
 something to stop. If the engine is down, nothing is trading through it.
+
+## Kite login from the phone (ADR-0026)
+
+1. About 08:40 IST on a trading day the bot sends "Kite login for today" with the link (or
+   send `/login` for it). Not before about 08:35: the instrument list may be stale.
+2. Open the link on the phone and log in on Zerodha's page with password and TOTP, as on the PC.
+3. Zerodha then opens the app's redirect address, which may show "page not found". That is
+   expected. Copy the whole address from the address bar and send it to the bot, as
+   `/login <address>` or just the address, within 2 minutes.
+4. The bot answers "Got it. Logging in to Kite"; within about a minute the host sends
+   "Kite login OK at hh:mm IST" (or the reason it failed: log in again and resend).
+
+The engine only writes the `request_token` to `/srv/algot/login-inbox/kite-request.txt`
+(it holds no API secret). `algot-kite-login.path` then runs `deploy/kite-login-inbox.sh`,
+which exchanges it in the jobs container like `ktrade-login`, deletes the request and reports.
+The token file change starts the usual pre-open Kite steps. `Kite-Login.cmd` still works.
+The request token in the chat is single-use and expires within minutes; nothing else about
+the login (password, TOTP, access token) passes through Telegram.
+
+Check on the server: `journalctl -u algot-kite-login -n 20`.
 
 ## Dead-man's switch (optional, for "server did not start")
 
@@ -97,7 +121,8 @@ The watchdog can only speak when the server is up. Two ways to notice a missed 0
    The message should arrive within seconds. Exit 3 means the file is not readable or empty.
 5. **Deploy this version** per [deploy.md](deploy.md) ("Deploying a new version"): pull, build,
    `up -d engine` (the engine reads `telegram.env` only when the container is created), then
-   `sudo deploy/systemd/install.sh` to add the watchdog, notify and off-server units.
+   `sudo deploy/systemd/install.sh` to add the watchdog, notify, off-server and Telegram login
+   units (it also creates `/srv/algot/login-inbox`, uid 10001, mode 0700).
 6. **Test the engine path:** send `/status` to the bot; it should answer within a few seconds.
    Then `ktrade-jobs ops status --env paper` (the server's wrapper for
    `sudo ALGOT_HOST_DIR=/srv/algot docker compose -f deploy/docker-compose.yml run --rm jobs ...`)

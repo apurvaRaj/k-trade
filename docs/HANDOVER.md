@@ -113,7 +113,7 @@ the server; they never go in chat or git.
 
 ## Kite login and the daily schedule
 
-The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri). Raj logs in once a day with `Kite-Login.cmd` on his PC (a local helper, not in the repository) between 08:35 and 08:45. Do not log in before about 08:35: the instrument list may be stale. The token counts only if written after 06:00 IST that day. The login triggers instruments-sync and the previous session's candle backfill; the engine builds its universe at 09:00.
+The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri). Raj logs in once a day between 08:35 and 08:45, on the phone through the Telegram bot (`/login`, ADR-0026, once deployed; docs/alerts.md) or with `Kite-Login.cmd` on his PC (a local helper, not in the repository). Do not log in before about 08:35: the instrument list may be stale. The token counts only if written after 06:00 IST that day. The login triggers instruments-sync and the previous session's candle backfill; the engine builds its universe at 09:00.
 
 ## Next steps, in order
 

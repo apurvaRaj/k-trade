@@ -16,6 +16,7 @@ import logging
 import signal
 from collections.abc import Callable
 from enum import IntEnum
+from pathlib import Path
 from typing import Any, Protocol
 
 import psycopg
@@ -220,7 +221,14 @@ def build_engine_app(settings: Settings) -> EngineApp:
     )
     operator = None
     if bot and chat and alerts.telegram_commands:
-        operator = TelegramOperator(db_engine, bot_token=bot, chat_id=chat, now=clock.now)
+        operator = TelegramOperator(
+            db_engine,
+            bot_token=bot,
+            chat_id=chat,
+            now=clock.now,
+            kite_api_key=secrets.kite_api_key.get_secret_value() if secrets.kite_api_key else None,
+            login_inbox=Path(alerts.kite_login_inbox),
+        )
     trading = settings.config.environment in ("paper", "live")
     if not trading:
         log.warning("no trading service in %s mode", settings.config.environment)
