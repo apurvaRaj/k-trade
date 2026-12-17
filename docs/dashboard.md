@@ -67,8 +67,15 @@ CREATE ROLE dashboard LOGIN PASSWORD '...' IN ROLE algot_dashboard;  -- type the
 | P&L and venture stop | `daily_ledger`, `running_costs`, `capital.venture_stop_inr` |
 | Universe and exclusions | `UNIVERSE_EXCLUSIONS` event, `universe_snapshots`, `universe_members` |
 | Positions and orders | `positions`, `orders` for the day |
+| Traded stocks: one-minute charts | `orders` (stocks with an order that day, first 12), `candles_1m` (live bars, history fills gaps), `executions`, `positions`, working exit orders |
 | Incidents, alerts, reconciliation | `events` (other than routine ones), `alerts_outbox`, `reconciliations` |
 | Data and recording health | `candles_1m` for the day (5 s timeout), `compliance_coverage` |
+
+The chart section draws closed one-minute bars as candlesticks with the running VWAP, fill
+triangles (up buy, down sell), the entry line and any working exit order, as inline SVG, so a
+chart trails the market by about a minute. It is not tick by tick: that would need the engine to
+publish ticks, which is a separate change. Open positions are listed first. It stays inside
+ADR-0024 (database reads only, no script that fetches).
 
 Each section loads on its own: if one fails it shows "unavailable" and the rest still render.
 "Venture stop used" is running costs minus the cumulative estimated net P&L, floored at zero.

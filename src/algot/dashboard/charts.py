@@ -348,3 +348,164 @@ def fill(row: dict[str, Any]) -> str:
         f'<span class="fillq">{text}<span class="mini{done}" aria-hidden="true">'
         f'<i style="width:{share:.0f}%"></i></span></span>'
     )
+
+
+# Stock charts ---------------------------------------------------------------------------------
+
+CHART_W, CHART_H = 720, 230
+PAD_L, PAD_R, PAD_T, PAD_B = 8, 56, 10, 22
+
+Bar = tuple[dict[str, Any], float]  # a stored one-minute bar and its minute after midnight IST
+
+
+def _num(value: Any) -> float | None:
+    return float(value) if is_num(value) else None
+
+
+def _bars(item: dict[str, Any]) -> list[Bar]:
+    out: list[Bar] = []
+    for b in item.get("bars") or []:
+        m = _minutes(b.get("ts"))
+        if m is not None and all(
+            _num(b.get(k)) is not None for k in ("open", "high", "low", "close")
+        ):
+            out.append((b, m))
+    return out
+
+
+def _fills(item: dict[str, Any]) -> list[Bar]:
+    out: list[Bar] = []
+    for f in item.get("fills") or []:
+        m = _minutes(f.get("ts"))
+        if m is not None and _num(f.get("price")) is not None:
+            out.append((f, m))
+    return out
+
+
+def stock_chart(item: dict[str, Any], day: date) -> str:
+    """Candlesticks, VWAP, fills and the working stop for one stock, as one inline SVG.
+
+    Computed from rows the section already carries (every figure is also in the facts row under
+    the chart and in the positions and orders tables). Text is escaped; numbers are formatted
+    here.
+    """
+    bars, fills = _bars(item), _fills(item)
+    if not bars:
+        return '<p class="empty">No one-minute bars stored for this stock yet.</p>'
+    lo_m = min([m for _, m in bars] + [m for _, m in fills])
+    hi_m = max([m + 1 for _, m in bars] + [m + 1 for _, m in fills])
+    lines: list[tuple[float, str, str]] = []  # price, css class, label
+    for p in item.get("positions") or []:
+        a = _num(p.get("avg_entry"))
+        if a is not None:
+            lines.append((a, "ln-entry", "entry"))
+    for w in item.get("working") or []:
+        price = _num(w.get("limit_price"))
+        if price is not None:
+            lines.append((price, "ln-stop", str(w.get("leg", "")).lower()))
+    prices = [float(b[k]) for b, _ in bars for k in ("high", "low")]
+    prices += [float(f["price"]) for f, _ in fills]
+    prices += [p for p, _, _ in lines]
+    p_lo, p_hi = min(prices), max(prices)
+    if p_hi - p_lo < 1e-9:
+        p_lo, p_hi = p_lo - 0.5, p_hi + 0.5
+    pad = (p_hi - p_lo) * 0.06
+    p_lo, p_hi = p_lo - pad, p_hi + pad
+    plot_w = CHART_W - PAD_L - PAD_R
+    plot_h = CHART_H - PAD_T - PAD_B
+
+    def x(minute: float) -> float:
+        return PAD_L + (minute - lo_m) / max(hi_m - lo_m, 1) * plot_w
+
+    def y(price: float) -> float:
+        return PAD_T + (p_hi - price) / (p_hi - p_lo) * plot_h
+
+    right = PAD_L + plot_w
+    body_w = max(1.0, min(plot_w / max(hi_m - lo_m, 1) * 0.7, 9.0))
+    out: list[str] = []
+    for i in range(5):  # price grid and labels
+        price = p_lo + (p_hi - p_lo) * i / 4
+        yy = y(price)
+        out.append(f'<line class="grid" x1="{PAD_L}" x2="{right}" y1="{yy:.1f}" y2="{yy:.1f}"/>')
+        out.append(f'<text class="ax" x="{right + 4}" y="{yy + 3:.1f}">{price:,.2f}</text>')
+    hour = int(lo_m // 60) + 1
+    while hour * 60 < hi_m:
+        xx = x(hour * 60)
+        out.append(
+            f'<line class="grid" x1="{xx:.1f}" x2="{xx:.1f}" y1="{PAD_T}" y2="{PAD_T + plot_h}"/>'
+        )
+        out.append(
+            f'<text class="ax" x="{xx:.1f}" y="{CHART_H - 6}" '
+            f'text-anchor="middle">{hour:02d}:00</text>'
+        )
+        hour += 1
+    for price, cls, name in lines:
+        yy = y(price)
+        out.append(f'<line class="{cls}" x1="{PAD_L}" x2="{right}" y1="{yy:.1f}" y2="{yy:.1f}"/>')
+        out.append(
+            f'<text class="ax" x="{PAD_L + 2}" y="{yy - 3:.1f}">{escape(name)} {price:,.2f}</text>'
+        )
+    vp = vv = 0.0  # running VWAP from the typical price
+    vwap: list[str] = []
+    for b, m in bars:
+        o, h, lo, c = (float(b[k]) for k in ("open", "high", "low", "close"))
+        xx = x(m + 0.5)
+        top, bot = y(max(o, c)), y(min(o, c))
+        out.append(
+            f'<g class="{"cu" if c >= o else "cd"}">'
+            f'<line x1="{xx:.1f}" x2="{xx:.1f}" y1="{y(h):.1f}" y2="{y(lo):.1f}"/>'
+            f'<rect x="{xx - body_w / 2:.1f}" y="{top:.1f}" width="{body_w:.1f}" '
+            f'height="{max(bot - top, 1):.1f}"/></g>'
+        )
+        vol = float(b["volume"]) if is_num(b.get("volume")) else 0.0
+        if vol > 0:
+            vp += (h + lo + c) / 3 * vol
+            vv += vol
+        if vv > 0:
+            vwap.append(f"{xx:.1f},{y(vp / vv):.1f}")
+    if len(vwap) > 1:
+        out.append(f'<polyline class="vwap" points="{" ".join(vwap)}"/>')
+    for f, m in fills:
+        qty: Any = f.get("signed_qty")
+        buy = bool(is_num(qty) and qty > 0)
+        xx, yy = x(m + 0.5), y(float(f["price"]))
+        pts = (
+            f"{xx:.1f},{yy - 1:.1f} {xx - 5:.1f},{yy + 9:.1f} {xx + 5:.1f},{yy + 9:.1f}"
+            if buy
+            else f"{xx:.1f},{yy + 1:.1f} {xx - 5:.1f},{yy - 9:.1f} {xx + 5:.1f},{yy - 9:.1f}"
+        )
+        shown = abs(qty) if is_num(qty) else qty
+        title = (
+            f"{'Buy' if buy else 'Sell'} {fmt(shown)} at {fmt(f['price'])}, "
+            f"{_t(f.get('ts'))} ({fmt(f.get('leg'))})"
+        )
+        out.append(
+            f'<polygon class="fill {"fb" if buy else "fs"}" points="{pts}">'
+            f"<title>{escape(title)}</title></polygon>"
+        )
+    first, last = bars[0][0], bars[-1][0]
+    label = (
+        f"{item.get('symbol')}: {len(bars)} one-minute bars, open {fmt(first['open'])}, "
+        f"last close {fmt(last['close'])}, {len(fills)} fills"
+    )
+    return (
+        f'<svg class="sc" viewBox="0 0 {CHART_W} {CHART_H}" role="img" '
+        f'aria-label="{escape(label)}" preserveAspectRatio="xMidYMid meet">'
+        + "".join(out)
+        + "</svg>"
+    )
+
+
+def bar_summary(item: dict[str, Any]) -> dict[str, Any]:
+    """The numbers the chart shows, for the facts row under it."""
+    bars = [b for b, _ in _bars(item)]
+    if not bars:
+        return {}
+    return {
+        "bars": len(bars),
+        "open": bars[0]["open"],
+        "high": max(Decimal(str(b["high"])) for b in bars),
+        "low": min(Decimal(str(b["low"])) for b in bars),
+        "last": bars[-1]["close"],
+        "last_bar": bars[-1].get("ts"),
+    }

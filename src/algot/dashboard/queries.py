@@ -24,6 +24,7 @@ log = logging.getLogger(__name__)
 Section = dict[str, Any]
 PAYLOAD_CHARS = 200
 CANDLE_TIMEOUT_MS = 5000
+CHART_MAX_SYMBOLS = 12  # traded stocks charted per day, in order of the first order
 
 
 def day_bounds(day: date) -> tuple[datetime, datetime]:
@@ -105,6 +106,84 @@ def _positions_orders(conn: Connection, day: date, now: datetime) -> Section:
             e=end,
         ),
     }
+
+
+def _stock_charts(conn: Connection, day: date, now: datetime) -> Section:
+    """One-minute bars, fills, positions and working exit orders for each stock traded today.
+
+    Bars are the closed minutes the engine stored (source ``live``, or ``kite_hist`` for a past
+    day that has no live bars), so a chart trails the market by about a minute: the dashboard
+    reads the database only and never sees ticks (ADR-0024).
+    """
+    start, end = day_bounds(day)
+    traded = _rows(
+        conn,
+        "SELECT o.instrument_token AS token, min(o.tradingsymbol) AS symbol, "
+        "min(o.created_at) AS first_order FROM orders o "
+        "WHERE o.created_at >= :s AND o.created_at < :e AND o.leg <> 'TEST' "
+        "GROUP BY o.instrument_token ORDER BY first_order LIMIT :n",
+        s=start,
+        e=end,
+        n=CHART_MAX_SYMBOLS,
+    )
+    tokens = [int(t["token"]) for t in traded]
+    if not tokens:
+        return {"symbols": []}
+    conn.execute(text(f"SET LOCAL statement_timeout = {CANDLE_TIMEOUT_MS}"))
+    bars = _rows(
+        conn,
+        "SELECT DISTINCT ON (instrument_token, ts) instrument_token AS token, ts, open, high, "
+        "low, close, volume FROM candles_1m WHERE ts >= :s AND ts < :e "
+        "AND source IN ('live', 'kite_hist') AND instrument_token = ANY(:t) "
+        "ORDER BY instrument_token, ts, (source = 'live') DESC",
+        s=start,
+        e=end,
+        t=tokens,
+    )
+    fills = _rows(
+        conn,
+        "SELECT o.instrument_token AS token, o.leg, e.exchange_ts AS ts, e.price, e.signed_qty "
+        "FROM executions e JOIN orders o ON o.id = e.order_id "
+        "WHERE e.exchange_ts >= :s AND e.exchange_ts < :e AND o.instrument_token = ANY(:t) "
+        "ORDER BY e.exchange_ts",
+        s=start,
+        e=end,
+        t=tokens,
+    )
+    positions = _rows(
+        conn,
+        "SELECT instrument_token AS token, intended_side AS side, state, net_qty, avg_entry, "
+        "net_pnl, opened_at, closed_at FROM positions "
+        "WHERE opened_at >= :s AND opened_at < :e AND instrument_token = ANY(:t) "
+        "ORDER BY opened_at",
+        s=start,
+        e=end,
+        t=tokens,
+    )
+    working = _rows(
+        conn,
+        "SELECT instrument_token AS token, leg, transaction_type AS side, limit_price, "
+        "trigger_price FROM orders WHERE created_at >= :s AND created_at < :e "
+        "AND instrument_token = ANY(:t) AND leg IN ('STOP', 'FLATTEN', 'EMERGENCY_EXIT') "
+        "AND submission = 'ACKED' AND broker_status IN ('OPEN', 'TRIGGER_PENDING') "
+        "ORDER BY created_at",
+        s=start,
+        e=end,
+        t=tokens,
+    )
+    symbols = []
+    for t in traded:
+        tok = int(t["token"])
+        symbols.append(
+            {
+                "symbol": t["symbol"],
+                "bars": [b for b in bars if int(b["token"]) == tok],
+                "fills": [f for f in fills if int(f["token"]) == tok],
+                "positions": [p for p in positions if int(p["token"]) == tok],
+                "working": [w for w in working if int(w["token"]) == tok],
+            }
+        )
+    return {"symbols": symbols, "truncated": len(traded) >= CHART_MAX_SYMBOLS}
 
 
 def _pnl(conn: Connection, day: date, now: datetime, venture_stop: Decimal) -> Section:
@@ -227,6 +306,7 @@ def snapshot(
         "status": lambda c: _status(c, day, now),
         "universe": lambda c: _universe(c, day, now),
         "positions_orders": lambda c: _positions_orders(c, day, now),
+        "stock_charts": lambda c: _stock_charts(c, day, now),
         "pnl": lambda c: _pnl(c, day, now, venture_stop),
         "incidents": lambda c: _incidents(c, day, now),
         "data_health": lambda c: _data_health(c, day, now),
