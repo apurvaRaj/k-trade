@@ -39,6 +39,7 @@ def _charts_section() -> dict:
                     {
                         "side": "LONG",
                         "state": "CLOSED",
+                        "closed_at": _t(9, 40),
                         "net_qty": 0,
                         "avg_entry": Decimal("100"),
                         "net_pnl": Decimal("-12"),
@@ -56,7 +57,8 @@ def _charts_section() -> dict:
                 "positions": [
                     {
                         "side": "SHORT",
-                        "state": "OPEN",
+                        "state": "PROTECTED",
+                        "closed_at": None,
                         "net_qty": -40,
                         "avg_entry": Decimal("1900"),
                         "net_pnl": None,
@@ -308,3 +310,9 @@ def test_stock_charts_section_puts_open_positions_first() -> None:
     empty = _sections()
     empty["stock_charts"] = {"symbols": []}
     assert "No stock was traded on this day." in render.page(DAY, NOW, empty)
+
+
+def test_open_position_shows_signed_unrealised_pnl_whatever_its_state() -> None:
+    html = render.page(DAY, NOW, _sections())
+    # INFY: short 40 at 1900, last close 1896 -> +160 before charges
+    assert "<dt>Unrealised before charges</dt><dd>160.00</dd>" in html

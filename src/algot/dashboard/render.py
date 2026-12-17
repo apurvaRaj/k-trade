@@ -245,8 +245,13 @@ def _positions_orders(s: Section, day: date, now: datetime) -> tuple[str, str]:
         + h3("Orders", len(orders))
         + table(orders, "no orders", day=day, tid="t-orders", extra={"filled_qty": charts.fill})
     )
-    n_open = sum(1 for p in pos if str(p.get("state", "")).upper() == "OPEN")
+    n_open = sum(1 for p in pos if _is_open(p))
     return body, f"{n_open} open · {len(orders)} orders"
+
+
+def _is_open(p: dict[str, Any]) -> bool:
+    """A position is open until it has a closed_at time (its states are ENTERING, PROTECTED...)."""
+    return p.get("closed_at") is None
 
 
 def _stock_charts(s: Section, day: date, now: datetime) -> tuple[str, str]:
@@ -255,9 +260,7 @@ def _stock_charts(s: Section, day: date, now: datetime) -> tuple[str, str]:
         return '<p class="empty">No stock was traded on this day.</p>', "0 stocks"
     open_first = sorted(
         symbols,
-        key=lambda i: (
-            not any(str(p.get("state", "")).upper() == "OPEN" for p in i.get("positions") or [])
-        ),
+        key=lambda i: not any(_is_open(p) for p in i.get("positions") or []),
     )
     cards = []
     for item in open_first:
@@ -272,12 +275,7 @@ def _stock_charts(s: Section, day: date, now: datetime) -> tuple[str, str]:
                 f"{fmt(pos.get('state'))}"
             )
             qty, entry = pos.get("net_qty"), pos.get("avg_entry")
-            if (
-                str(pos.get("state", "")).upper() == "OPEN"
-                and is_num(qty)
-                and is_num(entry)
-                and is_num(last)
-            ):
+            if _is_open(pos) and is_num(qty) and is_num(entry) and is_num(last):
                 facts["unrealised_before_charges"] = (last - entry) * qty
             else:
                 facts["net_pnl"] = pos.get("net_pnl")
@@ -471,7 +469,7 @@ def _today(sections: dict[str, Section], day: date) -> str:
     po = sections.get("positions_orders")
     if _ok(po) and po is not None:
         pos, orders = po.get("positions") or [], po.get("orders") or []
-        n_open = sum(1 for p in pos if str(p.get("state", "")).upper() == "OPEN")
+        n_open = sum(1 for p in pos if _is_open(p))
         out.append(item("Open positions", str(n_open), f"{len(pos)} opened today"))
         filled = sum(
             1
