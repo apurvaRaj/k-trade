@@ -43,6 +43,7 @@ deliberately not here. Ask Raj or read the AWS console.
 | 09:15 | Live tick feed starts | engine |
 | 15:10 / 15:15 / 15:20 | Flatten starts / alert if still open / no more orders | engine |
 | 17:00 | Instance stops | EventBridge |
+| any time | `/stopserver` on the AlgoT bot, `/startserver` on the power bot (ADR-0028, [alerts.md](alerts.md)) | Raj |
 
 Log in by 08:45. After a late login the engine waits for the Kite part to load the previous
 session's candles before it builds the universe (docs/oms.md point 18b), but the morning's bars

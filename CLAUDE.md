@@ -96,6 +96,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
 | PENDING | ORB then VWAP research; one-shot holdout. Research period set 15 Dec in `config/backtest.yaml`: 12 Feb 2024 to 11 Dec 2026, holdout 12 Jun to 11 Dec 2026, VPS Rs 3,020 a month (an estimate until the real bill) |
 | COMPLETED, NOT DEPLOYED | Telegram alerts, host watchdog, failure hooks, phone kill switch; S3 off-server copy and restore drill (ADR-0025, docs/alerts.md, docs/backups.md). Need Raj's bot, AWS bucket and role, then a deploy after a close |
+| COMPLETED, NOT DEPLOYED | Telegram server start and stop (ADR-0028): `/stopserver` on the AlgoT bot (refused with an open position; market hours, backups and jobs runs need `force`), `/startserver` and `/server` on a second "power" bot through an AWS Lambda. Needs Raj's console steps in docs/alerts.md and a deploy after a close |
 | PENDING | Telegram bot and AWS setup (above), the first restore drill, WAL archiving, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
 | BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
 | BLOCKED | Nifty 500 point-in-time membership has no source |

@@ -189,6 +189,9 @@ class AlertsConfig(_Section):
     # host unit (algot-kite-login.path) exchanges it in the jobs container, which holds the API
     # secret. Relative to the working directory, like paper.kite_session_file.
     kite_login_inbox: str = "var/login-inbox/kite-request.txt"
+    # Telegram /stopserver (ADR-0028): the engine drops the request here; a host unit
+    # (algot-server-stop.path) checks the host is idle and stops the EC2 instance.
+    server_stop_inbox: str = "var/login-inbox/server-stop.txt"
     poll_seconds: float = Field(default=2, gt=0)
     max_attempts: int = Field(default=10, ge=1)
     backoff_seconds: float = Field(default=5, gt=0)  # doubles per attempt

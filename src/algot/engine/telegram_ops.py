@@ -16,6 +16,7 @@ Only commands that **reduce** risk are accepted from a phone:
 | ``/status`` | blocks, breakers, recent commands and unsent alerts |
 | ``/login`` | the Kite login link (ADR-0026) |
 | ``/login <address>`` | hand the address Zerodha redirected to over for the day's token |
+| ``/stopserver [force]`` | stop the EC2 instance (ADR-0028), refused while a position is open |
 | ``/help`` | this list |
 
 ``/login`` lowers no limit: Raj still logs in by hand on Zerodha's own page (the exchange asks
@@ -24,6 +25,14 @@ holds a ``request_token`` and drops it in ``alerts.kite_login_inbox``; a host un
 it in the jobs container and reports the outcome by Telegram (``deploy/kite-login-inbox.sh``).
 A message that is just the redirect address, without ``/login``, is taken the same way. The
 request token is single-use, lasts minutes and is never logged.
+
+``/stopserver`` (ADR-0028) only stops the server, which the 17:00 schedule does every day. The
+engine refuses it while any position is not closed (``/flatten`` first; ``force`` does not
+override this) and, without ``force``, on a weekday between 09:00 and 15:40 IST. It then drops
+a one-line request in ``alerts.server_stop_inbox``; a host unit checks that no backup,
+pre-open step or jobs run (a backtest) is busy, says so by Telegram and calls EC2
+``StopInstances`` for this instance through the instance role. The engine holds no AWS
+permission.
 
 ``resume`` and ``unblock`` raise risk and stay on the server's CLI. Messages from any other
 chat are ignored, and a message older than ``max_age`` (default 2 minutes, for example one
@@ -40,17 +49,20 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from datetime import time as dtime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import Engine
+from sqlalchemy import Engine, func, select
 
 from algot.alerts.sender import TELEGRAM_API
 from algot.broker.kite import login_url, parse_request_token
 from algot.broker.marketdata import AuthError
 from algot.engine.commands import command_status, submit_command
 from algot.engine.ops_cli import ops_status
+from algot.oms.store import OPEN_POSITION_STATES, POSITIONS
 
 log = logging.getLogger(__name__)
 
@@ -63,8 +75,16 @@ HELP = (
     "/pause [reason] - no new entries\n"
     "/status - blocks, breakers, recent commands, unsent alerts\n"
     "/login - Kite login link; then send /login <address you land on>\n"
+    "/stopserver [force] - stop the server (not while a position is open)\n"
     "resume and unblock are only on the server: algot ops resume|unblock"
 )
+
+
+IST = ZoneInfo("Asia/Kolkata")
+# /stopserver without ``force`` is refused on a weekday in this IST window: the session, its
+# 15:10 flatten and the end-of-day reconciliation run inside it.
+STOP_GUARD_START = dtime(9, 0)
+STOP_GUARD_END = dtime(15, 40)
 
 
 class TelegramError(Exception):
@@ -107,6 +127,34 @@ def write_login_request(path: Path, request_token: str) -> None:
     tmp.replace(path)
 
 
+def in_stop_guard(now: datetime) -> bool:
+    """True on a weekday between 09:00 and 15:40 IST, when /stopserver needs ``force``."""
+    local = now.astimezone(IST)
+    return local.weekday() < 5 and STOP_GUARD_START <= local.time() < STOP_GUARD_END
+
+
+def count_open_positions(db: Engine) -> int:
+    """Positions in any run that are not CLOSED or FLAT (holding shares or entering)."""
+    with db.connect() as conn:
+        return int(
+            conn.execute(
+                select(func.count())
+                .select_from(POSITIONS)
+                .where(POSITIONS.c.state.not_in(OPEN_POSITION_STATES))
+            ).scalar_one()
+        )
+
+
+def write_stop_request(path: Path, mode: str, at: datetime) -> None:
+    """Replace ``path`` atomically with ``<mode> <iso time>``, readable by its owner only."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(f"{mode} {at.isoformat()}\n")
+    tmp.replace(path)
+
+
 class TelegramOperator:
     def __init__(
         self,
@@ -122,6 +170,8 @@ class TelegramOperator:
         error_backoff_seconds: float = 30,
         kite_api_key: str | None = None,
         login_inbox: Path | None = None,
+        server_stop_inbox: Path | None = None,
+        open_positions: Callable[[], int] | None = None,
     ) -> None:
         if not bot_token or not chat_id:
             raise ValueError("Telegram commands need a bot token and a chat id")
@@ -137,6 +187,8 @@ class TelegramOperator:
         self.offset: int | None = None
         self.kite_api_key = kite_api_key or None
         self.login_inbox = login_inbox
+        self.server_stop_inbox = server_stop_inbox
+        self.open_positions = open_positions or (lambda: count_open_positions(db))
 
     async def _call(self, method: str, payload: dict[str, Any]) -> Any:
         try:
@@ -193,6 +245,8 @@ class TelegramOperator:
             await self.reply(format_status(status))
         elif name == "login":
             await self._login(reason)
+        elif name == "stopserver":
+            await self._stop_server(reason)
         elif name in PHONE_COMMANDS:
             await self._submit(name, reason)
         elif name in CLI_ONLY:
@@ -236,6 +290,44 @@ class TelegramOperator:
         log.warning("telegram: Kite login request received; handed to the host")
         await self.reply("Got it. Logging in to Kite; the result follows in about a minute.")
 
+    async def _stop_server(self, arg: str) -> None:
+        force = arg.strip().lower() == "force"
+        if arg.strip() and not force:
+            await self.reply("/stopserver takes nothing or the word force.")
+            return
+        if self.server_stop_inbox is None or not self.server_stop_inbox.parent.is_dir():
+            await self.reply("/stopserver is not set up on the server; stop it in the EC2 console.")
+            return
+        try:
+            held = await asyncio.to_thread(self.open_positions)
+        except Exception as exc:
+            log.error("telegram: /stopserver could not count positions: %s", type(exc).__name__)
+            await self.reply("/stopserver refused: could not read positions from the database.")
+            return
+        if held:
+            await self.reply(
+                f"/stopserver refused: {held} position(s) still open. Send /flatten, wait for "
+                "the exits, then /stopserver again. force does not override this."
+            )
+            return
+        now = self.now()
+        if not force and in_stop_guard(now):
+            await self.reply(
+                "/stopserver refused: market hours (weekdays 09:00 to 15:40 IST). "
+                "Send /stopserver force to stop anyway."
+            )
+            return
+        try:
+            await asyncio.to_thread(
+                write_stop_request, self.server_stop_inbox, "force" if force else "normal", now
+            )
+        except OSError as exc:
+            log.error("telegram: could not write the stop request: %s", type(exc).__name__)
+            await self.reply("/stopserver: could not hand the request to the server.")
+            return
+        log.warning("telegram: server stop requested (force=%s); handed to the host", force)
+        await self.reply("Stop requested. The server checks backups and jobs, then replies.")
+
     async def _submit(self, name: str, reason: str) -> None:
         params = {"reason": reason or f"telegram /{name}"}
         cid = await asyncio.to_thread(submit_command, self.db, name, params, source="telegram")
@@ -270,4 +362,13 @@ class TelegramOperator:
         await self._client.aclose()
 
 
-__all__ = ["HELP", "TelegramOperator", "format_status", "parse_command", "write_login_request"]
+__all__ = [
+    "HELP",
+    "TelegramOperator",
+    "count_open_positions",
+    "format_status",
+    "in_stop_guard",
+    "parse_command",
+    "write_login_request",
+    "write_stop_request",
+]

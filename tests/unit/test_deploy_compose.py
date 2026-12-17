@@ -160,3 +160,18 @@ def test_telegram_login_inbox_is_shared_by_engine_and_jobs_and_watched() -> None
     script = (ROOT / "deploy" / "kite-login-inbox.sh").read_text(encoding="utf-8")
     assert f"--request-file {inbox}" in script
     assert "algot-kite-login.path" in _unit("install.sh").split("enable --now", 1)[1]
+
+
+def test_telegram_server_stop_inbox_is_in_the_shared_folder_and_watched() -> None:
+    """ADR-0028: the engine drops /stopserver next to the login request; a host unit stops."""
+    from algot.settings import AlertsConfig
+
+    inbox = CONTAINER_ROOT / AlertsConfig().server_stop_inbox
+    assert inbox.parent == Path("/app/var/login-inbox")
+    assert f"PathChanged=@HOST_DIR@/login-inbox/{inbox.name}" in _unit("algot-server-stop.path")
+    assert "ExecStart=@REPO@/deploy/server-stop-inbox.sh" in _unit("algot-server-stop.service")
+    assert "OnFailure=algot-notify@%n.service" in _unit("algot-server-stop.service")
+    script = (ROOT / "deploy" / "server-stop-inbox.sh").read_text(encoding="utf-8")
+    assert f"login-inbox/{inbox.name}" in script
+    assert "shutdown" not in script.split("set -uo pipefail", 1)[1]
+    assert "algot-server-stop.path" in _unit("install.sh").split("enable --now", 1)[1]
