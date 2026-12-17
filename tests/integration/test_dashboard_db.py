@@ -13,7 +13,7 @@ from sqlalchemy import Engine, text
 
 from algot.dashboard.app import create_app
 from algot.dashboard.export import export
-from algot.dashboard.queries import snapshot
+from algot.dashboard.queries import _stock_charts, snapshot
 from algot.marketdata.historical import ensure_partitions
 
 pytestmark = pytest.mark.db
@@ -122,7 +122,8 @@ def test_stock_charts_query_reads_bars_fills_positions_and_working_stop(
 ) -> None:
     ids = {k: uuid.uuid4() for k in ("cv", "run", "sig", "rd", "pos", "entry", "stop")}
     t0 = datetime(2026, 12, 14, 4, 30, tzinfo=UTC)  # 10:00 IST
-    with migrated_db.begin() as conn:
+    # Roll back at the end: the audit tables are append-only and the database is shared.
+    with migrated_db.connect() as conn, conn.begin() as tx:
         ensure_partitions(conn, DAY, DAY)
         for sql, params in (
             (
@@ -176,8 +177,8 @@ def test_stock_charts_query_reads_bars_fills_positions_and_working_stop(
             ),
         ):
             conn.execute(text(sql), {**ids, **params})
-    data = snapshot(migrated_db, DAY, NOW, Decimal(25000))["stock_charts"]
-    assert "error" not in data, data
+        data = _stock_charts(conn, DAY, NOW)
+        tx.rollback()
     (item,) = data["symbols"]
     assert item["symbol"] == "RELIANCE"
     assert [b["close"] for b in item["bars"]] == [Decimal("1300.5")]
