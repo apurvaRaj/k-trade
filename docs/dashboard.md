@@ -11,8 +11,9 @@ uv run algot dashboard serve --env paper                 # http://127.0.0.1:8080
 # /?day=2026-12-14 shows another day; /api/snapshot returns the same data as JSON
 ```
 
-It refuses to bind to `0.0.0.0` or `::`. Bind to the Tailscale address to reach it over
-Tailscale. Network position is the only authentication in v1.
+It refuses to bind to `0.0.0.0` or `::`. From the internet it is reached only through nginx on
+the host, with TLS and a login (ADR-0027, "Over the internet" below); the app itself has no
+login, so never publish port 8080.
 
 ## Look and interactions
 
@@ -101,3 +102,36 @@ ssh -L 8080:127.0.0.1:8080 <server>      # then open http://127.0.0.1:8080
 The `dashboard` service uses host networking so it listens on the server's loopback only,
 runs with a read-only filesystem, no capabilities and 256 MB, and has no Kite key, token or
 engine credentials. It is off unless you pass `--profile dashboard`.
+
+## Over the internet (ADR-0027)
+
+`https://<name>.duckdns.org/` in any browser, with user `raj` and the password the installer
+sent to Raj's Telegram chat. Only while the server runs.
+
+**Raj, once, in the browser:**
+
+1. DuckDNS (<https://www.duckdns.org>, sign in with Google or GitHub): create a subdomain, for
+   example `algot-raj`, and set its IP to the server's Elastic IP (EC2 console, the instance's
+   "Elastic IP addresses"). No token goes on the server.
+2. AWS console, EC2, Security groups, the instance's group, Inbound rules: add HTTP (80) and
+   HTTPS (443) from `0.0.0.0/0` and `::/0`. Leave every other rule as it is.
+
+**Then, after a close, on the server** (Claude or Raj), with the dashboard container running:
+
+```bash
+cd ~/k-trade && git pull --ff-only
+sudo deploy/nginx/install.sh algot-raj.duckdns.org
+```
+
+It installs nginx, certbot, fail2ban and htpasswd; gets the Let's Encrypt certificate over port
+80 (no e-mail registered); creates the login with a random password, kept in
+`/srv/algot/dashboard-web-password` (root only) and sent once to Raj's Telegram chat (save it,
+delete the message); turns on HTTPS with GET and HEAD only, a rate limit and security headers;
+enables fail2ban (five wrong passwords block the address for a day); and checks the page answers
+401 without the login. Re-running it is safe; `--new-password` replaces the password.
+
+- Renewal: certbot's own timer, twice a day while the server runs; it reloads nginx.
+- Blocked yourself? `sudo fail2ban-client set nginx-http-auth unbanip <your IP>`.
+- Undo: `sudo rm /etc/nginx/sites-enabled/algot-dashboard-*; sudo systemctl reload nginx`, then
+  remove the two inbound rules.
+- Before M6 (real orders), review whether this public port stays (ADR-0027).

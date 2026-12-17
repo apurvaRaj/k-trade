@@ -8,7 +8,8 @@ deliberately not here. Ask Raj or read the AWS console.
 
 - One Ubuntu 24.04 VPS (AWS EC2, Mumbai `ap-south-1`, 2 vCPU, 8 GB RAM, 60 GB disk (grown from 30 GB, 13 Dec 2026), an
   Elastic IP so the address survives stops). ADR-0010 describes the target (Tailscale, no public
-  ports); that is not set up yet (M5).
+  ports); that is not set up yet (M5). Exception: the read-only dashboard is served on 443
+  through nginx with Let's Encrypt and a login (ADR-0027, docs/dashboard.md).
 - **Schedule:** EventBridge Scheduler starts the instance at 08:30 IST and stops it at 17:00 IST,
   Monday to Friday. The first scheduled start was due on Mon 14 Dec 2026 and had not been
   observed when this was written (auto start 08:30, auto stop 17:00). Docker containers restart by themselves after a boot (tested).
