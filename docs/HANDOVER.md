@@ -1,6 +1,6 @@
 # Handover
 
-Status of AlgoT as of **14 Dec 2026** (`main` 3e6aabc; the server runs 34433d7 plus e96a953 cherry-picked), for a Claude session (or person) picking
+Status of AlgoT as of **17 Dec 2026** (`main` 180eac1; server on `main` bdb19a1 plus the PR 63 dashboard container, PR 64 files present but not switched on), for a Claude session (or person) picking
 up the work. Read [CLAUDE.md](../CLAUDE.md) first: hard rules, stack, commands, PR process, and
 the status table with decisions and next steps. This file adds the milestone detail, open
 questions and the ADR index. Where this file and the code differ, the code and ADRs win.
@@ -9,12 +9,32 @@ questions and the ADR index. Where this file and the code differ, the code and A
 
 The approved architecture (v2.1 plus the v2.1.1 addendum) and the research spec (v1.0 frozen,
 v1.1 and v1.2 approved 13 Dec 2026) define a long/short MIS intraday system on NSE F&O cash
-stocks via Zerodha Kite. M1 to M4c, the D9 exit-safety work and the read-only dashboard (v1) are built and merged. About 65 million one-minute Kite bars
-(280 symbols, 3 Jun 2024 to 11 Dec 2026) are loaded on a Mumbai VPS that runs the scheduled
-**paper** engine; its first live day is Mon 14 Dec 2026. The server runs 34433d7 with the engine fix of PR 50 (e96a953) cherry-picked and restarted at 1:20 PM IST on 14 Dec (as reported, not verifiable from the repository). Exit safety (PR 44), the dashboard and migration 0006 are on `main` but **not installed**: they are reviewed after the 14 Dec close and Mona is asked before they are installed. **No strategy has been tested on real
-data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded only for about
-8 to 14 Dec 2026 and the gate fails closed. **No code can place a real order.** Server details:
-[deploy.md](deploy.md).
+stocks via Zerodha Kite. M1 to M4c, exit safety, the read-only dashboard, Telegram alerts and
+phone commands, S3 backups, the Telegram Kite login and the internet-facing dashboard are built, merged and
+(except PR 64) deployed on an AWS EC2 Mumbai server that runs the scheduled **paper** engine
+(live since Mon 14 Dec). About 65 million one-minute Kite bars (280 symbols) are loaded.
+**The first real-data research result is in: ORB failed the walk-forward gate** (both sides
+negative out of sample; holdout unspent). VWAP pullback has not been run; gap-and-go and
+previous-day breakout wait for Raj's yes on spec v1.3. The binding obstacle is cost
+economics (about Rs 3,520 a month fixed against Rs 500 risk per trade), not signals. **No code
+can place a real order.** Current status, "Pending for Raj" list and server state are in
+[CLAUDE.md](../CLAUDE.md); server details in [deploy.md](deploy.md).
+
+## 15 to 17 Dec 2026 log
+
+- **15 Dec:** research period set (PR 53); surveillance parser fixed (PR 54); day-end movers
+  report (PR 56); full deploy of `main` 8147b66 (PR 44, dashboard, Telegram); S3 backups live and
+  a restore test passed (723 s from S3). A review of the 14 to 15 Dec movers found no rule change
+  justified; gap-and-go and a liquid non-F&O universe are candidates for pre-registered research
+  only.
+- **16 Dec:** dashboard v2 redesign (PR 55); research crash and memory fixes (PRs 57, 58); ORB
+  walk-forward run (15:57 to 16:44 IST) finished: FAIL. An earlier run was cut off by the 17:00
+  stop. Late-Kite-login wait merged (PR 59).
+- **17 Dec:** Telegram `/login` (PR 60, ADR-0026) and nginx plus Let's Encrypt dashboard at
+  https://ktrade.duckdns.org (PR 61, ADR-0027) deployed 07:38 IST; stock charts (PR 62); server
+  restarted by Raj about 17:12 and healthy; open-position P&L fix (PR 63) deployed to the
+  dashboard container at 22:03 IST; `/stopserver` and `/startserver` merged (PR 64, ADR-0028), not
+  switched on. 17 Dec paper day: 22 signals, 1 trade, target exit.
 
 ## 14 Dec 2026 incident: 0 signals (fixed in PR 50)
 
@@ -29,7 +49,7 @@ data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded on
   bars, and the first minute under 90% of the universe raises one `THIN_MINUTE` warning a day.
 - **Lessons.** Synthetic replays that start ticks at :05 hid this. Tests must feed messy real
   minute boundaries. Check the instruments-per-minute record in the day-end event every day.
-- **Server state.** The server has e96a953 cherry-picked onto 34433d7 and was restarted at
+- **Server state (historical; superseded on 15 Dec by a full deploy of `main`, see the log above).** The server had e96a953 cherry-picked onto 34433d7 and was restarted at
   1:20 PM IST on 14 Dec (as reported; check with `git log` and `docker compose ps` on the
   server). Full `main` is **not** installed (PR 44 exit pricing, dashboard, migration 0006). It
   is reviewed after the close and Mona is asked before installing.
@@ -48,9 +68,9 @@ data**, because the compliance evidence (ban, price bands, ASM/GSM) is loaded on
 | M0 v1.2 | Frozen, approved 13 Dec (previous session's F&O list); `SPEC_VERSION` follows it | [research/m0-research-spec-v1.2.md](research/m0-research-spec-v1.2.md) |
 | M1 Foundation | Done (PR #2) | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Code merged; backfill done on the VPS. Gate still to do: five recorded live sessions plus `eod` (settles the pre-open volume convention), adjustment spot check, completeness report | [marketdata.md](marketdata.md) |
-| M3 Research backtests | Engine and compliance loaders merged; ASM/GSM loads from NSE's archive (PR #31). No real-data run yet | [backtest.md](backtest.md), [compliance.md](compliance.md) |
+| M3 Research backtests | Engine and loaders merged. **ORB real-data run 16 Dec: FAIL** (run 2bbde754, report under `/srv/algot/data/research/orb-20261216/` on the server and `algot-exports\\orb-2bbde754` on Raj's PC). VWAP not run | [backtest.md](backtest.md), [compliance.md](compliance.md) |
 | M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32); tick recording, daily backup, price-band and margin checks and audit trail (PRs #35 to #39, deployed); D9 exit safety (PR #44, on `main`, not deployed). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
-| Dashboard (ADR-0024) | v1 merged (PRs #42, #45, #46); not deployed. Needs the `dashboard` DB login role first | [dashboard.md](dashboard.md) |
+| Dashboard (ADR-0024, 0027) | v1, v2 redesign, charts, open-position fix merged (PRs #42 to #46, #55, #62, #63) and deployed; public at https://ktrade.duckdns.org behind nginx, basic auth, fail2ban | [dashboard.md](dashboard.md) |
 | M5 Production readiness | Not started | |
 | M6 Paper trading and broker execution acceptance | Not started; paper gate is 8 weeks and 60 trades per strategy | |
 | M7 Small live | Not started; needs Raj's explicit yes | |
@@ -70,10 +90,12 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | D8 | Move `paper.kite_session_file` to a `kite:` section | `settings.py`, `config/*.yaml`, `engine/daily.py` | Raj's yes (P5) | Small follow-up PR |
 | Pre-open-done marker (18b) | Built 16 Dec 2026: the engine waits for the `backfill` `PREOPEN_STEP` event, so a login after 09:00 does not start on incomplete data | `engine/daily.py` | | Install after a close |
 | Failed-step alert (18a) | Built (ADR-0025): every pre-open, backup and off-server unit has `OnFailure=algot-notify@%n.service` (Telegram from the host). Not on the server yet | `deploy/systemd/`, `deploy/notify.sh` | `telegram.env` | Install with the next deploy ([alerts.md](alerts.md)) |
-| Deploy PR 44 and the dashboard | On `main`, not on the server (which has only e96a953 on top of 34433d7). Dashboard also needs the `dashboard` DB login and migration 0006 | `deploy/`, [dashboard.md](dashboard.md) | Review after the 14 Dec close; ask Mona first | Follow deploy.md; never during market hours; reconcile the cherry-pick first |
+| Deploy PR 64 (ADR-0028) | Files on the server, engine not restarted | `deploy/`, `engine/telegram_ops.py`, [alerts.md](alerts.md) | Raj's AWS steps: `algot-self-stop` policy, second bot, Lambda `algot-power-bot` | After a close and Raj's go: rebuild, `up -d engine`, `install.sh` |
+| VWAP pullback research | Not started; needs the server on past 17:00 for hours | `backtest/`, [backtest.md](backtest.md) | Raj moves or pauses the 17:00 stop; PC on | Run `algot backtest research` for VWAP; report as for ORB |
+| Spec v1.3 | Draft gap-and-go and previous-day breakout; nothing runs before Raj signs off | `docs/research/` | Raj's yes | Draft, get approval, then re-run affected backtests |
 | Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deployed (34433d7); check file size and disk after day 1 and update docs/deploy.md |
-| Backups and WAL | Daily dump timer active on the server (PR #36; 878 MB dump). Off-server copy to S3 Mumbai and a restore drill script are built (ADR-0025, [backups.md](backups.md)) but need Raj's one-time AWS setup and a deploy; restore never run yet; no WAL archiving (NFR-08) | `deploy/backup-offsite.sh`, `deploy/restore-test.sh`, `deploy/aws/` | Raj: bucket and instance role | AWS setup, then `restore-test.sh --from-s3` once after a close; WAL in M5 |
-| Telegram | Built (ADR-0025): engine alerts, host watchdog (engine down/hung, Kite login by 08:50, disk, backup), failure hooks, phone commands `/kill /flatten /pause /status`. Bot not created; nothing on the server yet | `engine/telegram_ops.py`, `deploy/notify.sh`, `deploy/watchdog.sh`, [alerts.md](alerts.md) | Raj creates the bot | Follow the setup in [alerts.md](alerts.md) after a close |
+| Backups and WAL | Daily dump timer active on the server (PR #36). Off-server copy to S3 Mumbai is live and the restore drill passed on 15 Dec; no WAL archiving (NFR-08) | `deploy/backup-offsite.sh`, `deploy/restore-test.sh`, `deploy/aws/` | Raj: bucket and instance role | AWS setup, then `restore-test.sh --from-s3` once after a close; WAL in M5 |
+| Telegram | Built (ADR-0025): engine alerts, host watchdog (engine down/hung, Kite login by 08:50, disk, backup), failure hooks, phone commands `/kill /flatten /pause /status`. Live on the server since 15 Dec | `engine/telegram_ops.py`, `deploy/notify.sh`, `deploy/watchdog.sh`, [alerts.md](alerts.md) | Done 15 Dec | `/status` test still unconfirmed |
 | M5 | Tailscale and no public ports, DB login users for the roles, API (FastAPI not yet a dependency), Zerodha live confirmations, signed compliance checklist | `deploy/`, new `api/` | Raj | See ADR-0010, ADR-0011, ADR-0012 |
 | M6, M7, M8 | Paper gate, Kite order adapter, small live, ops console | | M5; Raj's explicit yes for live | Not started |
 
@@ -103,6 +125,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | Blocker | Why it matters | How |
 |---|---|---|
 | Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Recording is now decided (on, 13 Dec). Unclear whether it also drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days); they stay in M5 | Raj says (oms.md point 6) |
+| The 17:00 stop and Raj's PC | Long backtests are killed at 17:00; sessions reach the server only through Remote Control on Raj's PC (off while he travels 17 to 24 Dec) | Raj moves the stop (suggested 23:30) and leaves the PC on |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
 | VPS monthly bill | Gate A10 (`research.vps_monthly_inr`, now an estimate of Rs 3,020) | Replace with the real Cost Explorer figure |
 | M5 and M6 | Live orders | Raj's explicit yes after both pass |
@@ -113,23 +136,18 @@ the server; they never go in chat or git.
 
 ## Kite login and the daily schedule
 
-The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri). Raj logs in once a day between 08:35 and 08:45, on the phone through the Telegram bot (`/login`, ADR-0026, once deployed; docs/alerts.md) or with `Kite-Login.cmd` on his PC (a local helper, not in the repository). Do not log in before about 08:35: the instrument list may be stale. The token counts only if written after 06:00 IST that day. The login triggers instruments-sync and the previous session's candle backfill; the engine builds its universe at 09:00.
+The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri), both from EventBridge; the host has no shutdown timer, so a server started by hand after 17:00 runs until the next 17:00 stop. Raj logs in once a day between 08:35 and 08:45, on the phone through Telegram `/login` (ADR-0026, deployed 17 Dec; the redirect address is pasted back to the bot) or with `Kite-Login.cmd` on his PC (a local helper, not in the repository). Do not log in before about 08:35: the instrument list may be stale. The token counts only if written after 06:00 IST that day. The login triggers instruments-sync and the previous session's candle backfill; the engine waits for that backfill (PR 59) and builds its universe at 09:00.
 
 ## Next steps, in order
 
-See "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
+See "Pending for Raj" and "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
 
-1. Run the paper engine daily (first full day Tue 15 Dec) and read each day's reconciliation, events and instruments-per-minute record. Review `main` (PR 44, dashboard, migration 0006) after the 14 Dec close and install it only after asking Mona.
-2. Load compliance history; run `algot data compliance-coverage`; finish the M2 gate.
-3. Fix the research period; run `algot backtest research` for ORB, then the one-shot holdout only
-   if the walk-forward gate passes. If ORB fails, VWAP pullback inside the 12-week research budget,
-   or the venture stops (spec section 10). Full grid runtime about 2 h ORB, 6 h VWAP: run on the
-   VPS or a local machine, not CI.
-4. Build the remaining M4 rows (the planned FR/NFR rows; A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are done, D9).
-5. M5: VPS hardening (Tailscale, no public ports), backups and WAL with a tested restore, database
-   login users for the roles, Telegram, API.
-6. M6: paper gate and broker execution acceptance (`broker_test` mode, T-prefixed tags) per spec
-   section 11; the Kite order adapter is built only here.
+1. Run the paper engine daily and read each day's reconciliation, events and instruments-per-minute record.
+2. Run VWAP pullback research (server on past 17:00). If it also fails, the venture's 12-week research budget (spec section 10) decides whether to draft spec v1.3 strategies (gap-and-go, previous-day breakout) with Raj's yes. The holdout is spent once per family.
+3. Deploy PR 64 after Raj's AWS steps; load compliance history; finish the M2 gate.
+4. Build the remaining M4 rows (planned FR/NFR rows, oms.md point 16).
+5. M5: WAL with a tested restore, DB login users, API, review the public dashboard port, Zerodha live confirmations unless Raj drops them.
+6. M6: paper gate and broker execution acceptance (`broker_test` mode, T-prefixed tags) per spec section 11; the Kite order adapter is built only here.
 7. M7 small live only after M5 and M6 and Raj's explicit yes.
 
 ## Frozen parameters worth knowing
@@ -170,8 +188,11 @@ positive, one holdout, +-20% robustness, <= 15% profit from one instrument, max 
 | 0023 | Scheduled daily paper session, operator commands via `commands`, breakers, reconciliation, restart from the database (M4c) |
 | 0024 | Read-only dashboard as its own process, SELECT-only `algot_dashboard` role, loopback only |
 | 0025 | Off-server backups in S3 Mumbai (instance role, no deletes); host watchdog and failure alerts; Telegram commands only kill, flatten, pause, status |
+| 0026 | Daily Kite login from the phone through Telegram (amends 0020, 0025; keeps 0012) |
+| 0027 | Dashboard over the internet: DuckDNS, nginx, Let's Encrypt, basic auth, GET only, fail2ban (amends 0024, 0010) |
+| 0028 | Telegram `/stopserver` (instance role) and `/startserver` (second bot plus Lambda that can only start this instance) (amends 0025) |
 
-Next new ADR: 0026.
+Next new ADR: 0029.
 
 ## Other references
 

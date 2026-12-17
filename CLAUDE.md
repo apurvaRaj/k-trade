@@ -77,33 +77,43 @@ Where things live:
 | [docs/alerts.md](docs/alerts.md) | Telegram alerts (engine and host watchdog), phone commands, bot setup (ADR-0025) |
 | [docs/backups.md](docs/backups.md) | Off-server copy to S3 Mumbai, AWS setup, restore drill, recovery on a new server (ADR-0025) |
 
-## Current status (14 Dec 2026, `main` 3e6aabc; the server runs 34433d7 plus e96a953 cherry-picked)
+## Current status (17 Dec 2026, `main` 180eac1; server checkout at or near it, see "Server state")
 
-Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind.
+Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind. No pull request is open.
 
 | Status | Item |
 |---|---|
-| COMPLETED | M0 spec v1.0 (frozen), v1.1 (closing auction) and v1.2 (previous session's F&O list), both approved by Raj 13 Dec |
-| COMPLETED | M1 foundation, M2 market-data code, M3 backtest engine and compliance loaders, M4a to M4c (OMS, paper broker, scheduled paper engine, breakers, reconciliation, alerts, operator commands) |
-| COMPLETED | Real Kite backfill: 64,982,455 one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026; F&O membership, symbol changes, calendar loaded. Do not re-download |
-| COMPLETED | Paper = live parity (rule 11), pre-open automation, NSE archive ASM/GSM loader, VPS and schedule: auto start 08:30 IST, auto stop 17:00 IST, Mon to Fri (docs/deploy.md) |
-| COMPLETED | Merged after the last handover (PRs 35 to 39, all on the server at 34433d7): tick recording on with gzip and low-disk stop, daily database dump with rotation (disk now 60 GB), paper price-band refusal and 1x margin check (D3, D4), full audit trail per paper day |
-| COMPLETED, DEPLOYED BY CHERRY-PICK | Bar-batching fix (PR 50, e96a953, 14 Dec): the engine now buffers bars per minute and evaluates a minute once, when `BarBuilder.closed_through` says it is closed. Day-end audit record of instruments evaluated per minute, per-strategy skip counts, and a `THIN_MINUTE` warning when a minute has under 90% of the stocks. Running on the server as a cherry-pick onto 34433d7, restarted 1:20 PM IST 14 Dec (as reported, not verified from the repository) |
-| COMPLETED, NOT DEPLOYED | Exit safety (PR 44, merged to `main` 13 Dec; it also carries the exit-pricing change of PRs 38 and 40): exit pricing, dual exit, incidents (A-EXIT-PRICING, A-DUAL-EXIT, A-INCIDENT). **Do not install on the server before Monday 14 Dec's close** |
-| COMPLETED, NOT DEPLOYED | Dashboard v1 (PRs 42, 45, 46, ADR-0024, migration 0006 and the `algot_dashboard` read-only role): setup in docs/dashboard.md |
+| COMPLETED | M0 spec v1.0 (frozen), v1.1 and v1.2 (approved 13 Dec). M1 foundation, M2 market-data code, M3 backtest engine and compliance loaders, M4a to M4c (OMS, paper broker, scheduled paper engine, breakers, reconciliation, alerts, operator commands) |
+| COMPLETED | Real Kite backfill: 64,982,455 one-minute bars, 280 symbols, 3 Jun 2024 to 11 Dec 2026. Do not re-download |
+| COMPLETED, DEPLOYED | Paper = live parity, pre-open automation, tick recording, daily DB dump, bar-batching fix (PR 50), exit safety (PR 44), dashboard (read-only, v2 redesign PR 55, charts PR 62), Telegram alerts and phone kill switch and S3 off-server backups (ADR-0025; restore test passed 15 Dec, 723 s), late-Kite-login wait (PR 59), Telegram `/login` (PR 60, ADR-0026), dashboard over the internet at https://ktrade.duckdns.org with nginx, Let's Encrypt (cert to 17 Mar 2027), basic auth and fail2ban (PR 61, ADR-0027), open-position P&L fix (PR 63, dashboard container only, 17 Dec 22:03 IST) |
+| COMPLETED, NOT SWITCHED ON | Telegram server start and stop (PR 64, ADR-0028): files are on the server but the engine was not restarted and Raj's AWS steps are not done (see "Pending for Raj") |
+| COMPLETED | Research period set (15 Dec, `config/backtest.yaml`: 12 Feb 2024 to 11 Dec 2026, holdout 12 Jun to 11 Dec 2026). Day-end movers report (PR 56) and research crash/memory fixes (PRs 57, 58) |
+| **FAILED** | **ORB walk-forward on real data** (run 2bbde754, 16 Dec, ran 47 min): both sides disabled before the holdout. Long 110 OOS trades, net about -Rs 1,130, avg -0.039R, PF 0.93, 4/8 windows positive. Short 126 trades, about -Rs 2,359, -0.052R, PF 0.91, 2/8. Parameters unstable. Gates A2, A3, A4, A6, A7, A10 fail; A0 (compliance coverage) passes. **Holdout still unspent**, so ORB can be re-run only as a revised, pre-registered spec |
+| PENDING | VWAP pullback walk-forward: not started. The thread that owns it was blocked on a permission prompt on Raj's PC (PC went offline 17 Dec 20:49 IST). Expect trouble: most signals fail the cost rule. It needs the server on (the 17:00 stop kills long jobs; see "Pending for Raj") |
+| PENDING (needs Raj's yes) | Draft spec v1.3 with **gap-and-go** (stocks in play) and **previous-day range breakout** (gap fade optional). Nothing runs before he signs off. Cost economics are the real obstacle: fixed costs about Rs 3,520 a month (Kite 500 plus VPS estimate 3,020, gate A10) is about 13R a month at Rs 500 risk, and a Rs 1L, 1x book has cost-floor stops of 0.65 to 1.55% of price |
 | PARTIALLY COMPLETED | M2 real-data gate: five recorded live sessions plus `eod`, adjustment spot check and completeness report still to do |
-| PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (docs/oms.md point 16; A-EXIT-PRICING, A-DUAL-EXIT and A-INCIDENT are now tested). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose: raising it makes CI fail while those rows are `planned` |
-| PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026, so real-data backtests would exclude nearly every day until it is loaded |
-| PENDING | ORB then VWAP research; one-shot holdout. Research period set 15 Dec in `config/backtest.yaml`: 12 Feb 2024 to 11 Dec 2026, holdout 12 Jun to 11 Dec 2026, VPS Rs 3,020 a month (an estimate until the real bill) |
-| COMPLETED, NOT DEPLOYED | Telegram alerts, host watchdog, failure hooks, phone kill switch; S3 off-server copy and restore drill (ADR-0025, docs/alerts.md, docs/backups.md). Need Raj's bot, AWS bucket and role, then a deploy after a close |
-| COMPLETED, NOT DEPLOYED | Telegram server start and stop (ADR-0028): `/stopserver` on the AlgoT bot (refused with an open position; market hours, backups and jobs runs need `force`), `/startserver` and `/server` on a second "power" bot through an AWS Lambda. Needs Raj's console steps in docs/alerts.md and a deploy after a close |
-| PENDING | Telegram bot and AWS setup (above), the first restore drill, WAL archiving, API, Tailscale, M5, M6, M7, M8; oms.md D8 (D3 and D4 closed in paper; RMS/MIS/freeze rejects remain), deploying the dashboard |
-| BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). M6 needs the M4/M5 gates |
-| BLOCKED | Nifty 500 point-in-time membership has no source |
-| KNOWN ISSUE | Failed pre-open steps show only in the journal. After a late Kite login the engine waits for the previous session's candles before building the universe (oms.md 18b), but the morning's bars are still missing that day |
-| KNOWN ISSUE | Real-data runs are mostly unverified. 14 Dec was only a partial paper day (the bar bug gave 0 signals until the fix); the first full day is Tue 15 Dec. **Untested:** profit-target exits, the 14:50 and 15:10 timed exits, backup restore, Telegram alerts, the 08:30 auto start |
-| KNOWN ISSUE | VWAP pullback signals on 14 Dec were rejected by the cost rule: stops were 0.3 to 0.7% of price, about 1.0 to 1.5% is needed. Not a bug; do not loosen the rule without Raj |
+| PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (docs/oms.md point 16). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose |
+| PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026 (the ORB run reported A0 PASS, so check `compliance-coverage` before relying on it); WAL archiving, API, M5, M6, M7, M8; oms.md D8 |
+| PARKED (Raj found it too heavy, 17 Dec) | Claude shell access to the server through AWS SSM and an IAM user; Tailscale for the dashboard; keep-on tag and auto-stop Lambda. Plan in memory note `ops-access-plan` only, nothing built |
+| BLOCKED | Live orders: need M5, M6 and Raj's explicit yes (rule 2). Nifty 500 point-in-time membership has no source |
+| KNOWN ISSUE | Cloud sessions have no server access. Work on the server goes through Remote Control on Raj's PC (SSH details are in `E:\ClaudeFolder_MAccount\Kite-Login.cmd`, never print keys), so it stops when his PC is off. Raj travels 17 to 24 Dec |
+| KNOWN ISSUE | The 17:00 IST EventBridge stop kills long jobs (the first ORB run on 16 Dec was cut off). The host has no shutdown timer of its own: a server started after 17:00 stays on until the next 17:00 stop and keeps billing. Never stop the instance with `shutdown` from inside (stop vs terminate unverified; backups are on that disk) |
+| KNOWN ISSUE | Real-data paper runs are lightly verified. 17 Dec: 22 signals, 1 trade (target exit); 15 Dec had 4 ORB trades. **Untested:** the 14:50 and 15:10 timed exits, the 08:30 auto start from a cold stop, the first phone `/login` end to end, a live open-position view on the dashboard (no position was open when PR 63 deployed) |
+| KNOWN ISSUE | VWAP pullback signals are rejected by the cost rule (stops 0.3 to 0.7% of price, about 1.0 to 1.5% needed). Not a bug; do not loosen the rule without Raj |
 | KNOWN ISSUE | A paper fill and a real fill may differ slightly; paper results are an estimate |
+
+### Server state (17 Dec 2026, from threads; verify before acting)
+
+EC2 `i-0825d9c228688dc8a` ("my-ec2-server-mumbai", m7i-flex.large, ap-south-1a, Elastic IP 16.4.109.101, AWS account "New Project"). Raj restarted it by hand about 17:12 IST on 17 Dec. Healthy at 17:14: main `bdb19a1` (PR 62), engine, Postgres and dashboard up, no errors. Dashboard container rebuilt later with PR 63; PR 64 files pulled but unused. Rollback images are tagged (`pre-pr60`, `pre-pr63`, `algot-jobs:pre-pr58`, `pre-20261215`). Secrets stay in `/srv/algot/*.env` (root only). The EC2 console does not load in the Claude app browser; S3, IAM and Billing do.
+
+### Pending for Raj (nobody else can do these)
+
+1. **Daily Kite login before 09:00 IST**, by Telegram `/login` or `Kite-Login.cmd`. A token counts only if written after 06:00 IST.
+2. **`/stopserver`**: add an inline policy `algot-self-stop` (stop this one instance) to role `algot-backup-writer`. **`/startserver`**: create the second bot, the Lambda `algot-power-bot` and its webhook. Exact steps: docs/alerts.md, "Start and stop the server". Then say "go" so a session deploys it after a close (image rebuild, `up -d engine`, `install.sh`).
+3. **Long backtests**: move or pause the EventBridge 17:00 stop (suggested 23:30 for 17 to 23 Dec) and leave the PC on, or runs get killed. Confirm before starting any run longer than the time to 17:00.
+4. **Spec v1.3 decision**: yes or no to drafting gap-and-go and previous-day breakout.
+5. Confirm whether AWS credits count toward running costs (A10); replace `vps_monthly_inr` 3,020 with the real bill when it exists.
+6. Telegram `/status` test (unconfirmed since 15 Dec) and the first phone `/login` check.
 
 Verification on `main` 1c22ddd, 13 Dec 2026 (not re-run for this docs update; PR 44 reported 537 passed, 96% coverage after merging `main`): ruff format and check, mypy --strict (85 files),
 import-linter (4 kept, 0 broken) and the traceability check pass. With PostgreSQL 16 and
@@ -123,17 +133,19 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 | Any surveillance value other than 100 or blank in GSM, ASM or ESM, GSM 0 included, counts as listed and excludes the stock | Ignore stage 0 | Cautious; accepted by merging PR #31. Confirm the "100 = not listed" reading when more files are loaded |
 | Raj told us to remove "Zerodha's written answers" from the requirements list (13 Dec) | Wait for the answers first | Read as accepting the risk on Zerodha's data-storage and automation terms. **Recording decided 13 Dec:** Mona Lisa: "everything should be recorded and auditable", and answered Yes on the card "Switch tick recording on in PR 35, accepting Zerodha's data-storage risk?", so `paper.record_ticks` is true in `config/base.yaml` (merging PR 35 switches it on without Zerodha's confirmation). **Still open:** whether it drops the live-trading confirmations (static IP, algo eligibility under NSE Circular 58/2026, MIS on ban days); keep them in M5 until Raj says |
 | Read-only dashboard, built as ADR-0024 (no buttons; kill, pause and flatten stay in Telegram and `algot ops`) | Control console | Smaller risk surface; separate process and SELECT-only role |
-| Dashboard over the internet through nginx, Let's Encrypt (free DuckDNS name) and a login (17 Dec, ADR-0027); review before M6 | Tailscale or Cloudflare Access | A plain browser link on any device; read-only page, paper only for now |
+| Dashboard over the internet through nginx, Let's Encrypt (free DuckDNS name) and a login (17 Dec, ADR-0027); review the public port before M6 | Tailscale or Cloudflare Access | A plain browser link on any device; read-only page, paper only for now |
 | Telegram alerts, off-server backups (S3 Mumbai) and a restore test approved 14 Dec 2026 (ADR-0025); phone commands limited to kill, flatten, pause, status | All commands from the phone | Risk-raising commands (resume, unblock) stay on the server's CLI |
+| Telegram server stop on the AlgoT bot, start on a second bot through a Lambda that can only start this instance (17 Dec, ADR-0028) | Plain `shutdown` from inside; one bot | Stop vs terminate unverified; the engine bot polls, so it cannot hear a start while off |
+| Claude SSM access and Tailscale parked (17 Dec); Telegram login and nginx dashboard instead | AWS IAM user for sessions, Tailscale | Raj found the plan too heavy |
 
 ## Immediate next steps
 
-1. Every trading day (first full day Tue 15 Dec): the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in with `Kite-Login.cmd` on his PC between 08:35 and 08:45, not before about 08:35 (the instrument list may be stale); a token is valid only if written after 06:00 IST. Universe at 09:00, feed at 09:15. Check the journal, the engine log and the day-end event, **including the instruments-per-minute record in SESSION_END (about 180 stocks a minute is normal; a `THIN_MINUTE` warning or a low count means the bar bug or a feed gap)**.
-2. After the close: the server is on 34433d7 plus e96a953 (tick recording on, backup timer active, logs in `/srv/algot/logs`; docs/deploy.md). PR 44 (exit safety), the dashboard and migration 0006 are on `main` but not installed. Review them after the close and **ask Mona before installing**; then follow docs/deploy.md and check the first day's tick file size and disk. Note that a plain `git pull` on the server would now bring e96a953 in twice (cherry-pick plus merge); check `git status` and `git log` first. Read the day's reconciliation.
-3. Load historical bans, price bands and REG_IND files slowly (month by month); run `algot data compliance-coverage`.
-4. Build the remaining planned M4 rows (point 16 in docs/oms.md).
-5. Fix the research period with Raj, then ORB research; the holdout only after the walk-forward gate.
-6. M5: backups and WAL, database login users, Telegram, Tailscale; Zerodha's live-trading confirmations unless Raj drops them.
+1. Every trading day: the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in 08:35 to 08:45 (phone `/login` or `Kite-Login.cmd`). Universe at 09:00, feed at 09:15. Read the journal, engine log, day-end event and the instruments-per-minute record in SESSION_END (about 180 stocks a minute is normal; `THIN_MINUTE` means a feed gap or the bar bug). The dashboard shows the same.
+2. Research: wait for Raj on the stop schedule, then run the VWAP pullback walk-forward on the server (about 6 h grid). Report like ORB. Then, only with Raj's yes, draft spec v1.3 (gap-and-go, previous-day breakout) and re-run affected research. The holdout is spent once per strategy family. The gate is mostly cost economics, not signals: check `risk/costs.round_trip_estimate_pct` before designing.
+3. After a close, with Raj's go: deploy PR 64 (ADR-0028) once his AWS steps are done, following docs/deploy.md.
+4. Load historical bans, price bands and REG_IND slowly (month by month); run `algot data compliance-coverage`.
+5. Build the remaining planned M4 rows (oms.md point 16), then raise `Current milestone` in traceability.
+6. M5 (WAL, DB login users, API, Zerodha live confirmations unless Raj drops them), then M6 paper gate (8 weeks and 60 trades per strategy). M7 live only with Raj's explicit yes.
 
 ## Database and integrations
 
@@ -151,10 +163,12 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
   `marketdata/fo_membership.py`, `marketdata/symbol_changes.py`.
 - **Telegram** (docs/alerts.md): engine sender `alerts/sender.py`, phone commands
   `engine/telegram_ops.py`, host scripts `deploy/notify.sh` and `deploy/watchdog.sh`. All read
-  `ALGOT_TELEGRAM_BOT_TOKEN` and `ALGOT_TELEGRAM_CHAT_ID` from `/srv/algot/telegram.env`; not set
-  yet, so alerts go to the engine log and the journal.
+  `ALGOT_TELEGRAM_BOT_TOKEN` and `ALGOT_TELEGRAM_CHAT_ID` from `/srv/algot/telegram.env`; set on the
+  server (bot created 15 Dec). A second "power" bot and the Lambda `algot-power-bot` (ADR-0028)
+  are not created yet.
 - **AWS S3** (docs/backups.md): off-server dump copies in ap-south-1 through the EC2 instance
-  role (no keys on the server); bucket and role not created yet.
+  role (no keys on the server). Live since 15 Dec: bucket `algot-backups-bd6c586d`, role
+  `algot-backup-writer` (deletes refused). `/stopserver` needs an extra inline policy (ADR-0028).
 - **PostgreSQL** (31 tables in `persistence/models.py`): market data (`instruments`,
   `candles_1m` monthly partitions, `trading_calendar`, `fo_membership`, `corporate_actions`,
   `hist_downloads`, `symbol_changes`, `market_halts`, `index_membership`), compliance (`compliance_files`, `fo_ban_entries`,
