@@ -24,7 +24,9 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
    `src/algot/settings.py`; config cannot raise them, and changing one needs code, a PR and
    an ADR.
 4. **Venture stop Rs 25,000**, counting trading losses plus running costs (Kite Connect,
-   VPS). It latches in code and cannot be raised by config.
+   VPS) as coded today. It latches in code and cannot be raised by config. **Raj decided on 18 Dec
+   2026 that AWS and Kite bills are separate and outside this budget** (trades and trade costs
+   only); spec v1.3 section 10 records it, the code is not yet changed, see "Scope decision" below.
 5. **No LLM in the runtime** signal, risk or order path (ADR-0009). LLMs are for research
    notes only.
 6. **Fail closed on missing compliance data**: an instrument-day without F&O ban, ASM/GSM
@@ -33,8 +35,8 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
    representable in the schema (ADR-0007).
 8. **Architecture changes go through new ADRs** in `docs/adr/`. An accepted ADR is
    superseded, never edited in substance. Do not rewrite the approved baseline.
-9. **The M0 research spec v1.2 is frozen** (approved 13 Dec 2026; v1.0 and v1.1 kept as the
-   record). Any change to a rule or frozen value creates spec v1.3 (or later) and re-runs affected backtests. The holdout is spent once per
+9. **The M0 research specs v1.2 and v1.3 are frozen** (v1.2 approved 13 Dec 2026, v1.3 on 18 Dec; v1.0 and v1.1 kept as the
+   record). Any change to a rule or frozen value creates spec v1.4 (or later) and re-runs affected backtests. The holdout is spent once per
    strategy family and can never be re-tested on that period.
 10. **Secrets never in code, git, logs or chat.** See "Secrets" below.
 11. **Paper is live with simulated order placement** (Raj's requirement, ADR-0008). Paper and
@@ -55,7 +57,9 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
 1. [AlgoT v2.1.1 Approval Addendum](https://claude.ai/artifact/L5azDigSwwUhsy67QofVhf)
    (approved 7 Dec 2026; wins over v2.1)
 2. [AlgoT System Architecture Proposal v2.1](https://claude.ai/artifact/5zG22LL5HJtiYeuFeE39Gz)
-3. [docs/research/m0-research-spec-v1.2.md](docs/research/m0-research-spec-v1.2.md) (frozen v1.2,
+3. [docs/research/m0-research-spec-v1.3.md](docs/research/m0-research-spec-v1.3.md) (frozen v1.3, approved
+   18 Dec 2026; adds gap-and-go and previous-day breakout, keeps every v1.2 rule),
+   [docs/research/m0-research-spec-v1.2.md](docs/research/m0-research-spec-v1.2.md) (frozen v1.2,
    approved 13 Dec 2026; supersedes [v1.1](docs/research/m0-research-spec-v1.1.md) and
    [v1.0](docs/research/m0-research-spec.md))
 4. ADRs in [docs/adr/](docs/adr/README.md), which amend the above from 0016 onward
@@ -79,7 +83,7 @@ Where things live:
 
 ## Current status (17 Dec 2026, `main` 180eac1; server checkout at or near it, see "Server state")
 
-Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind. No pull request is open.
+Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind. Open PR: 66 (spec v1.3, docs only, 18 Dec).
 
 | Status | Item |
 |---|---|
@@ -90,7 +94,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | COMPLETED | Research period set (15 Dec, `config/backtest.yaml`: 12 Feb 2024 to 11 Dec 2026, holdout 12 Jun to 11 Dec 2026). Day-end movers report (PR 56) and research crash/memory fixes (PRs 57, 58) |
 | **FAILED** | **ORB walk-forward on real data** (run 2bbde754, 16 Dec, ran 47 min): both sides disabled before the holdout. Long 110 OOS trades, net about -Rs 1,130, avg -0.039R, PF 0.93, 4/8 windows positive. Short 126 trades, about -Rs 2,359, -0.052R, PF 0.91, 2/8. Parameters unstable. Gates A2, A3, A4, A6, A7, A10 fail; A0 (compliance coverage) passes. **Holdout still unspent**, so ORB can be re-run only as a revised, pre-registered spec. **Phase 1 forensics (18 Dec) is blocked on data:** the run's `trades_oos.csv` on the server (`/srv/algot/data/research/orb-20261216/<run id>/`) holds only the header, because the report keeps verified-label trades only and found 0, so the 236 trade-level rows were never saved; only per-window aggregates are in `report.json`. Trade-level analysis (by stock, weekday, regime, MFE/MAE, bootstrap) needs a re-run with an all-trades output (needs Raj's yes) |
 | PENDING | VWAP pullback walk-forward: not started. The thread that owns it was blocked on a permission prompt on Raj's PC (PC went offline 17 Dec 20:49 IST). Expect trouble: most signals fail the cost rule. It needs the server on (the 17:00 stop kills long jobs; see "Pending for Raj") |
-| PENDING (needs Raj's yes) | Draft spec v1.3 with **gap-and-go** (stocks in play) and **previous-day range breakout** (gap fade optional). Nothing runs before he signs off. Cost economics are the real obstacle: fixed costs about Rs 3,520 a month (Kite 500 plus VPS estimate 3,020, gate A10) is about 13R a month at Rs 500 risk, and a Rs 1L, 1x book has cost-floor stops of 0.65 to 1.55% of price |
+| COMPLETED (PR 66, merge is Raj's) | Spec v1.3 approved and frozen 18 Dec: **gap-and-go** and **previous-day range breakout** (gap fade left out; counts-only cost-rule pre-check F0 included). No code or run yet: next are strategy code and `SPEC_VERSION` 1.3, then F0, each needing Raj's go. Cost economics are the real obstacle: fixed costs about Rs 3,520 a month (Kite 500 plus VPS estimate 3,020, gate A10) is about 13R a month at Rs 500 risk, and a Rs 1L, 1x book has cost-floor stops of 0.65 to 1.55% of price |
 | PARTIALLY COMPLETED | M2 real-data gate: five recorded live sessions plus `eod`, adjustment spot check and completeness report still to do |
 | PARTIALLY COMPLETED | M4 gate: traceability rows still `planned`: FR-02, FR-06, FR-07, FR-08, NFR-03, NFR-09, A-ONE-EXIT-ORDER (docs/oms.md point 16). `Current milestone` in `docs/architecture/traceability.md` stays at M1 on purpose |
 | PENDING | Historical compliance evidence (ban, bands, ASM/GSM) before 8 Dec 2026 (the ORB run reported A0 PASS, so check `compliance-coverage` before relying on it); WAL archiving, API, M5, M6, M7, M8; oms.md D8 |
@@ -102,6 +106,8 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | KNOWN ISSUE | VWAP pullback signals are rejected by the cost rule (stops 0.3 to 0.7% of price, about 1.0 to 1.5% needed). Not a bug; do not loosen the rule without Raj |
 | KNOWN ISSUE | A paper fill and a real fill may differ slightly; paper results are an estimate |
 
+**Scope decision (Raj, 18 Dec 2026):** AWS and Kite monthly bills are tracked separately and are NOT part of the Rs 25,000 loss budget. The trading system accounts only for actual trades and trade costs (brokerage, charges, spread and slippage). **Not yet reflected in code or the frozen specs:** hard rule 4 as coded, the `running_costs` ledger, gate A10 and `vps_monthly_inr` still count running costs. The spec side is done: spec v1.3 section 10 (pre-registered amendment, PR 66) removes gate A10 and running costs from the Rs 25,000 limit. Still to do: a code PR (and an ADR for the ceiling) for hard rule 4, `running_costs` and `vps_monthly_inr`; until then the code is stricter than the spec. v1.2's own text is unchanged.
+
 ### Server state (17 Dec 2026, from threads; verify before acting)
 
 EC2 `i-0825d9c228688dc8a` ("my-ec2-server-mumbai", m7i-flex.large, ap-south-1a, Elastic IP 16.4.109.101, AWS account "New Project"). Raj restarted it by hand about 17:12 IST on 17 Dec. Healthy at 17:14: main `bdb19a1` (PR 62), engine, Postgres and dashboard up, no errors. Dashboard container rebuilt later with PR 63; PR 64 files pulled but unused. Rollback images are tagged (`pre-pr60`, `pre-pr63`, `algot-jobs:pre-pr58`, `pre-20261215`). Secrets stay in `/srv/algot/*.env` (root only). The EC2 console does not load in the Claude app browser; S3, IAM and Billing do.
@@ -111,8 +117,8 @@ EC2 `i-0825d9c228688dc8a` ("my-ec2-server-mumbai", m7i-flex.large, ap-south-1a, 
 1. **Daily Kite login before 09:00 IST**, by Telegram `/login` or `Kite-Login.cmd`. A token counts only if written after 06:00 IST.
 2. **`/stopserver`**: add an inline policy `algot-self-stop` (stop this one instance) to role `algot-backup-writer`. **`/startserver`**: create the second bot, the Lambda `algot-power-bot` and its webhook. Exact steps: docs/alerts.md, "Start and stop the server". Then say "go" so a session deploys it after a close (image rebuild, `up -d engine`, `install.sh`).
 3. **Long backtests**: move or pause the EventBridge 17:00 stop (suggested 23:30 for 17 to 23 Dec) and leave the PC on, or runs get killed. Confirm before starting any run longer than the time to 17:00.
-4. **Spec v1.3 decision**: yes or no to drafting gap-and-go and previous-day breakout.
-5. Confirm whether AWS credits count toward running costs (A10); replace `vps_monthly_inr` 3,020 with the real bill when it exists.
+4. **Spec v1.3**: merge PR 66; then say go for the strategy-code PR.
+5. A10 and running costs: Raj decided 18 Dec that AWS and Kite bills are outside the loss budget (see "Scope decision"). Spec v1.3 section 10 removes A10; the code PR to match needs his go. Until then `vps_monthly_inr` 3,020 stays in the code.
 6. Telegram `/status` test (unconfirmed since 15 Dec) and the first phone `/login` check.
 
 Verification on `main` 1c22ddd, 13 Dec 2026 (not re-run for this docs update; PR 44 reported 537 passed, 96% coverage after merging `main`): ruff format and check, mypy --strict (85 files),
@@ -141,7 +147,7 @@ coverage 96.4% (gate 90%). The full run takes about 5 minutes.
 ## Immediate next steps
 
 1. Every trading day: the server starts 08:30 (EventBridge) and stops 17:00. Raj logs in 08:35 to 08:45 (phone `/login` or `Kite-Login.cmd`). Universe at 09:00, feed at 09:15. Read the journal, engine log, day-end event and the instruments-per-minute record in SESSION_END (about 180 stocks a minute is normal; `THIN_MINUTE` means a feed gap or the bar bug). The dashboard shows the same.
-2. Research: wait for Raj on the stop schedule, then run the VWAP pullback walk-forward on the server (about 6 h grid). Report like ORB. Then, only with Raj's yes, draft spec v1.3 (gap-and-go, previous-day breakout) and re-run affected research. The holdout is spent once per strategy family. The gate is mostly cost economics, not signals: check `risk/costs.round_trip_estimate_pct` before designing.
+2. Research: wait for Raj on the stop schedule, then run the VWAP pullback walk-forward on the server (about 6 h grid). Report like ORB. Then, with Raj's go for each step, code spec v1.3 (gap-and-go, previous-day breakout), run its pre-check F0, then research. The holdout is spent once per strategy family. The gate is mostly cost economics, not signals: check `risk/costs.round_trip_estimate_pct` before designing.
 3. After a close, with Raj's go: deploy PR 64 (ADR-0028) once his AWS steps are done, following docs/deploy.md.
 4. Load historical bans, price bands and REG_IND slowly (month by month); run `algot data compliance-coverage`.
 5. Build the remaining planned M4 rows (oms.md point 16), then raise `Current milestone` in traceability.
@@ -213,7 +219,7 @@ deploy/           Dockerfile, docker-compose.yml, preopen.sh (pre-open data rout
                   aws/ (IAM and bucket JSON), systemd/ (timers, watchers, failure alerts,
                   install.sh), test-engine-kite.sh
 docs/             HANDOVER.md, deploy.md, oms.md, marketdata.md, backtest.md, compliance.md,
-                  adr/, architecture/, research/ (spec v1.0 frozen, v1.1, v1.2)
+                  adr/, architecture/, research/ (spec v1.0 frozen, v1.1, v1.2, v1.3)
 ```
 
 Module boundaries are enforced by import-linter (`pyproject.toml`): domain is pure;
