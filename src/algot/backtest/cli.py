@@ -324,6 +324,9 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         out = _out_dir(args, settings, rec.run_id or "research")
         res.report["meta"]["run_id"] = rec.run_id
         sha = _write(out / "trades_oos.csv", trades_csv(res.oos))
+        # Diagnostic only, not hashed or gated: every walk-forward OOS trade of both sides,
+        # including disabled sides and unverified labels (trades_oos.csv holds the gate's set).
+        _write(out / "trades_oos_all.csv", trades_csv(res.wf.oos(enabled_only=False)))
         _write(out / "report.md", res.report_md)
         _write(out / "report.json", dumps(res.report))
         rec.finish(
