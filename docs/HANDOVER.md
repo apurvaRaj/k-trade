@@ -16,7 +16,7 @@ phone commands, S3 backups, the Telegram Kite login and the internet-facing dash
 **The first real-data research result is in: ORB failed the walk-forward gate** (both sides
 negative out of sample; holdout unspent). VWAP pullback has not been run; gap-and-go and
 previous-day breakout are specified in spec v1.3 (approved and frozen 18 Dec 2026, PR 66; no code or run yet). The binding obstacle is cost
-economics (about Rs 3,520 a month fixed against Rs 500 risk per trade), not signals. **No code
+economics, not signals. (Rs 3,520 a month of AWS and Kite bills was counted against research gate A10; Raj decided on 18 Dec that those bills are tracked separately and are outside the Rs 25,000 loss budget. Code and frozen specs not yet changed: needs a code PR and spec v1.4.) **No code
 can place a real order.** Current status, "Pending for Raj" list and server state are in
 [CLAUDE.md](../CLAUDE.md); server details in [deploy.md](deploy.md).
 
@@ -128,7 +128,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | Raj's answer on Zerodha | Raj asked to remove "Zerodha's written answers" from the requirements. Recording is now decided (on, 13 Dec). Unclear whether it also drops the live-trading confirmations (static IP, algo eligibility, MIS on ban days); they stay in M5 | Raj says (oms.md point 6) |
 | The 17:00 stop and Raj's PC | Long backtests are killed at 17:00; sessions reach the server only through Remote Control on Raj's PC (off while he travels 17 to 24 Dec) | Raj moves the stop (suggested 23:30) and leaves the PC on |
 | Nifty 500 point-in-time membership | Research benchmark (`index_membership`), spec 3.2 | Source to be found; not loaded |
-| VPS monthly bill | Gate A10 (`research.vps_monthly_inr`, now an estimate of Rs 3,020) | Replace with the real Cost Explorer figure |
+| VPS monthly bill | Gate A10 (`research.vps_monthly_inr`, now an estimate of Rs 3,020) | **Scope decision 18 Dec 2026 (Raj): AWS and Kite bills are separate from the Rs 25,000 loss budget; the system tracks only trades and trade costs.** Code (`running_costs`, venture stop, A10) and specs v1.2 and v1.3 not yet changed; needs a code PR, an ADR and spec v1.4 with Raj's go. Until then keep the estimate |
 | M5 and M6 | Live orders | Raj's explicit yes after both pass |
 
 NSE downloads: `www.nseindia.com` refuses cloud addresses (HTTP 403, do not work around it);
