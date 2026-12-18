@@ -1,14 +1,14 @@
 # AlgoT M0 Research Specification v1.3 (DRAFT)
 
-Status: **draft for owner review, not frozen, not approved.** Nothing in this file may be run, coded or used to start a backtest until the owner approves it in their own words (CLAUDE.md hard rule 2 and 9). On approval the file is renamed `m0-research-spec-v1.3.md` and its status line is changed. Date: 18 Dec 2026 · Milestone: M0 (research extension).
+Status: **draft for owner review, not frozen. Owner decisions of 18 Dec 2026 recorded: counts-only pre-check included (section 6); gap fade G3 left out (section 5).** Freeze approval is still pending. Nothing in this file may be run, coded or used to start a backtest until the owner approves it in their own words (CLAUDE.md hard rule 2 and 9). On approval the file is renamed `m0-research-spec-v1.3.md` and its status line is changed. Date: 18 Dec 2026 · Milestone: M0 (research extension).
 
-**v1.2 stays frozen and is not edited.** Every v1.2 rule, frozen value, gate and method applies unchanged to the new families, unless a section below says "new". Section numbers like "v1.2 s6" point into `m0-research-spec-v1.2.md`. v1.3 only adds two strategy families (and one optional third) and one pre-check. It changes nothing for ORB or VWAP pullback.
+**v1.2 stays frozen and is not edited.** Every v1.2 rule, frozen value, gate and method applies unchanged to the new families, unless a section below says "new". Section numbers like "v1.2 s6" point into `m0-research-spec-v1.2.md`. v1.3 only adds two strategy families  and one pre-check. It changes nothing for ORB or VWAP pullback.
 
 ## 0. Summary
 
 - New family **G1, gap-and-go** (stocks in play): trade in the direction of a large opening gap that holds for the first 5 minutes, on a break of the first-5-minute range.
 - New family **G2, previous-day range breakout**: trade a break of the previous session's high or low, on a day that opens inside that range.
-- Optional **G3, gap fade** (section 5): off unless the owner opts in.
+
 - Each family is judged on its own against v1.2 s10 (A1 to A10), long and short written separately.
 - **The main risk is the cost rule, not the signal.** v1.2 s4.5 requires R ≥ 3 × round-trip cost and R ≤ 0.6 × ATR14d. For the three liquidity buckets that means a stop at least 0.66%, 0.99% and 1.56% of price away, and an instrument ATR% of at least 1.1%, 1.65% and 2.6% (section 1). Several stop choices below can fail this for most instrument-days. They are flagged "COST RISK" and a counts-only feasibility pre-check (section 6) is proposed before any walk-forward run.
 - Holdout: one run per new family, on the existing holdout period. The ORB holdout stays untouched and unspent.
@@ -137,22 +137,13 @@ Target (tunable): `none` (default) or 2R. Time exits and flatten as v1.2.
 
 18 combinations per side, 36 for the family. Frozen: earliest and latest signal, open-inside-range rule, trigger on close.
 
-## 5. G3: gap fade (OPTIONAL, off by default)
+## 5. G3: gap fade (NOT INCLUDED)
 
-Included only if the owner opts in (decision 2 in section 9). If not opted in, the section is ignored and no code or run exists for it.
-
-Idea: a gap that fails to extend in the first minutes tends to revert toward the previous close. Fades are against the move, so stops sit beyond the gap's extreme and are structurally wider than G1's, which helps the cost floor, but the target (previous close) is usually closer than 2R and the trade is a short on gap-ups (MIS short eligibility needed) and a long on gap-downs.
-
-- Candidate: |gap| between 2% and 5% (frozen), RVOL_5 ≥ 2.0 (frozen).
-- Entry: after 09:20, first closed bar whose close crosses back through the first-5 midpoint toward the previous close, by 10:00 latest.
-- Stop: beyond the first-5 extreme in the gap direction + 1 tick. Cost floor and width cap as v1.2.
-- Target: previous close; time exits as v1.2.
-- Tunable: gap lower bound {2%, 3%} and stop type {first-5 extreme, session extreme so far}, 4 combinations per side.
-- **COST RISK:** target distance (gap fill) may be less than 3 × cost for gaps near 2%; a target nearer than 1R is skipped (as `extreme` in v1.2 s5.4).
+The owner decided on 18 Dec 2026 to leave gap fade out of v1.3. No rules, code or runs exist for it. It may be proposed in a later spec.
 
 ## 6. Pre-check before any walk-forward run (new)
 
-Proposed gate F0, run only after v1.3 is frozen, **counts only, no P&L**: for each new family, side, stop type and bucket, count the instrument-days where the entry trigger fires and R passes the cost floor and width cap, over the pre-holdout period (the holdout months are excluded from the pre-check as from every run). The report states the projected number of completed trades. If the projected number of trades falling inside the 8 OOS test windows is below 300 for a family (both enabled sides together, before the holdout adds its share), the family is dropped as unable to reach A1; the exact threshold is written in the report before the count is read. A side with no instrument-days passing the cost rule in any bucket is dropped. This count looks at signal geometry, never at returns, so it does not use up any test. It is a pre-registered feasibility screen, not a tuning step.
+Gate F0 (included by owner decision, 18 Dec 2026), run only after v1.3 is frozen, **counts only, no P&L**: for each new family, side, stop type and bucket, count the instrument-days where the entry trigger fires and R passes the cost floor and width cap, over the pre-holdout period (the holdout months are excluded from the pre-check as from every run). The report states the projected number of completed trades. If the projected number of trades falling inside the 8 OOS test windows is below 300 for a family (both enabled sides together, before the holdout adds its share), the family is dropped as unable to reach A1; the exact threshold is written in the report before the count is read. A side with no instrument-days passing the cost rule in any bucket is dropped. This count looks at signal geometry, never at returns, so it does not use up any test. It is a pre-registered feasibility screen, not a tuning step.
 
 ## 7. Walk-forward, holdout and pass gates (all new families)
 
@@ -160,11 +151,11 @@ Proposed gate F0, run only after v1.3 is frozen, **counts only, no P&L**: for ea
 
 **Side decision.** As v1.2 s8.4, from walk-forward OOS trades only, before the holdout.
 
-**Holdout.** As v1.2 s8.5: final 6 months, **one holdout run per family, ever, recorded in the database**. G1, G2 (and G3 if opted in) each get their own single run on 12 Jun to 11 Dec 2026, after their own walk-forward and robustness runs pass. **The ORB holdout stays untouched and unspent.** The holdout period is shared by several families; the report must say how many families have used it, because the more families that look at the same months, the weaker a positive result there becomes. No family is run on the holdout unless it has passed A1 to A4 and A6 to A10 on walk-forward data first.
+**Holdout.** As v1.2 s8.5: final 6 months, **one holdout run per family, ever, recorded in the database**. G1, G2 each get their own single run on 12 Jun to 11 Dec 2026, after their own walk-forward and robustness runs pass. **The ORB holdout stays untouched and unspent.** The holdout period is shared by several families; the report must say how many families have used it, because the more families that look at the same months, the weaker a positive result there becomes. No family is run on the holdout unless it has passed A1 to A4 and A6 to A10 on walk-forward data first.
 
 **Pass gates.** Identical to v1.2 s10: A1 at least 300 OOS trades (walk-forward plus holdout, enabled sides), A2 profit factor ≥ 1.2 base and > 1.0 stress, A3 two-way bootstrap lower bound > 0, A4 at least 8 windows with at least two thirds positive, A5 holdout net expectancy > 0, A6 ±20% robustness on numeric tunables (G1: g, k; G2: k, s), A7 no instrument above 15% of profit, A8 drawdown below ₹10,000, A9 verified labels, A10 monthly net P&L above running costs (Kite ₹500 plus the VPS bill). Multiple testing: each family must pass on its own; testing several and keeping the best is not allowed.
 
-**Search count.** G1 72, G2 36, G3 8 if opted in. The report states the number actually run, including reruns.
+**Search count.** G1 72, G2 36, G3 none. The report states the number actually run, including reruns.
 
 ## 8. Unchanged and out of scope
 
@@ -172,9 +163,9 @@ Proposed gate F0, run only after v1.3 is frozen, **counts only, no P&L**: for ea
 - ORB and VWAP pullback rules: unchanged. The ORB walk-forward failed in the 16 Dec run; v1.3 does not revise ORB. A revised ORB would be a separate, pre-registered spec.
 - No code, config, server or backtest change is made by this draft. After approval, a separate PR adds the strategy code, bumps `SPEC_VERSION` to "1.3" and adds tests. Research runs need the owner's separate go-ahead and the server schedule decision (17:00 auto-stop).
 
-## 9. Decisions needed from the owner before freezing
+## 9. Owner decisions (18 Dec 2026)
 
-1. **Feasibility pre-check (section 6).** Recommended: yes. It uses no returns and no holdout data, and it stops a family whose stops can never pass the cost rule before hours of compute. Alternative: skip it and run the walk-forward directly (risk: a long run that ends with too few trades, as VWAP pullback signals are already seen failing the cost rule).
-2. **Gap fade G3.** Recommended: leave out of v1.3. It adds a short-biased family with a nearer target and a thin cost margin; it can come in a later spec if G1 shows the gap data is useful. Alternative: include it as section 5.
+1. Feasibility pre-check (section 6): **yes, included.**
+2. Gap fade G3: **left out.**
 
 Not a decision but flagged: G2's stop is the most exposed to the cost rule. If the pre-check shows no pass window for a side, that side is dropped rather than the rule loosened.
