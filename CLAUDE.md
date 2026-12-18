@@ -81,7 +81,7 @@ Where things live:
 
 ## Current status (17 Dec 2026, `main` 180eac1; server checkout at or near it, see "Server state")
 
-Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind. No pull request is open.
+Start from `main`. GitHub's default branch may be an older `claude/...` branch, far behind. Open PR: 66 (spec v1.3, docs only, 18 Dec).
 
 | Status | Item |
 |---|---|
