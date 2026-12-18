@@ -32,6 +32,8 @@ PRICE_MAX = 6_000.0
 MDTV_SESSIONS = 20
 ATR_PERIOD = 14
 RVOL_SESSION_MIN_BARS = 0.95  # share of minutes present for a session to count
+VOL20_LOOKBACK = 20  # multi-strategy v0.1 section 9: 20-day average volume
+VOL20_MIN_SESSIONS = 17  # interpretation: same 85% completeness share as the 14-day rule
 DYNAMIC_BAND = 0.10  # "No Band" (dynamic range) stocks: initial +-10% of the previous close
 
 
@@ -143,6 +145,7 @@ class UniverseBuilder:
         self.kind = kind
         self.compliance = compliance
         self._cum: dict[int, deque[tuple[date, list[int] | None]]] = {}
+        self._cum20: dict[int, deque[tuple[date, list[int] | None]]] = {}
         self._cal = list(dataset.calendar())
         self._cal_pos = {d: i for i, d in enumerate(self._cal)}
 
@@ -158,9 +161,19 @@ class UniverseBuilder:
                 hi = mid
         return bars[:lo]
 
-    def rvol_baseline(self, token: int, day: date, prior: Sequence[date]) -> list[float] | None:
-        """Mean cumulative volume per bar index over the previous 14 sessions (>= 12 complete)."""
-        cache = self._cum.setdefault(token, deque(maxlen=RVOL_LOOKBACK + 1))
+    def rvol_baseline(
+        self,
+        token: int,
+        day: date,
+        prior: Sequence[date],
+        min_sessions: int = RVOL_MIN_SESSIONS,
+        lookback: int = RVOL_LOOKBACK,
+        store: dict[int, deque[tuple[date, list[int] | None]]] | None = None,
+    ) -> list[float] | None:
+        """Mean cumulative volume per bar index over ``prior`` (14 sessions, >= 12 complete;
+        multi-strategy v0.1 passes 20 sessions and 17)."""
+        store = self._cum if store is None else store
+        cache = store.setdefault(token, deque(maxlen=lookback + 1))
         known = {d for d, _ in cache}
         for d in prior:
             if d not in known:
@@ -168,7 +181,7 @@ class UniverseBuilder:
                 cache.append((d, cumulative_volume(self.ds.minute_bars(token, d), n)))
         wanted = set(prior)
         complete = [c for d, c in cache if d in wanted and c is not None]
-        if len(complete) < RVOL_MIN_SESSIONS:
+        if len(complete) < min_sessions:
             return None
         n = len(complete)
         return [sum(c[i] for c in complete) / n for i in range(SESSION_BARS)]
@@ -204,6 +217,7 @@ class UniverseBuilder:
         meta = self.ds.instruments()
         pos = self._cal_pos[day]
         prior = self._cal[max(0, pos - RVOL_LOOKBACK) : pos]
+        prior20 = self._cal[max(0, pos - VOL20_LOOKBACK) : pos]
         for token in sorted(meta):
             if token == self.ds.index_token:
                 continue
@@ -283,6 +297,11 @@ class UniverseBuilder:
                 prev_close=prev_close,
                 atr=atr,
                 rvol_baseline=self.rvol_baseline(token, day, prior),
+                prev_high=daily[-1].high,
+                prev_low=daily[-1].low,
+                vol_baseline_20=self.rvol_baseline(
+                    token, day, prior20, VOL20_MIN_SESSIONS, VOL20_LOOKBACK, self._cum20
+                ),
                 band_low=band_low,
                 band_high=band_high,
                 band_fixed=ev.band_kind == "FIXED",

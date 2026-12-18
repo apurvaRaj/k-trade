@@ -64,6 +64,11 @@ class InstrumentDay:
     band_high: float
     short_eligible: bool
     band_fixed: bool = False  # a FIXED NSE band; "No Band" (dynamic) stocks have no hard limit
+    # Multi-strategy v0.1 only (None for ORB and VWAP): previous session's range and the
+    # mean cumulative volume per bar index over the previous 20 sessions.
+    prev_high: float | None = None
+    prev_low: float | None = None
+    vol_baseline_20: Sequence[float] | None = None
 
     @property
     def tick(self) -> float:
