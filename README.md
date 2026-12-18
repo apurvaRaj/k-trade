@@ -98,7 +98,7 @@ config/           YAML config, no secrets
 tests/            unit/ and integration/ (real PostgreSQL)
 docs/architecture architecture index, traceability matrix, checklist
 docs/adr/         decision records 0001-0024
-docs/research/    research spec (M0): v1.0 frozen, v1.1 and v1.2 approved
+docs/research/    research spec (M0): v1.0 frozen, v1.1, v1.2 and v1.3 approved
 deploy/           Dockerfile, docker-compose.yml, preopen.sh, systemd/ (pre-open timer and watcher)
 scripts/          dev and CI helpers
 ```

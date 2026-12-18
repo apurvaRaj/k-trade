@@ -5,7 +5,7 @@ the addendum.
 
 | Milestone | Status | Notes |
 |---|---|---|
-| M0 Research spec and freeze | Done: v1.0 frozen, signed off 7 Dec 2026; v1.1 (closing auction) and v1.2 (previous session's F&O list) approved 13 Dec 2026 | [../research/m0-research-spec-v1.2.md](../research/m0-research-spec-v1.2.md) |
+| M0 Research spec and freeze | Done: v1.0 frozen, signed off 7 Dec 2026; v1.1 (closing auction) and v1.2 (previous session's F&O list) approved 13 Dec 2026; v1.3 (gap-and-go, previous-day breakout) approved 18 Dec 2026 | [../research/m0-research-spec-v1.3.md](../research/m0-research-spec-v1.3.md) |
 | M1 Foundation | Done: merged 7 Dec 2026, CI green | See below |
 | M2 Market data | Built and merged; full Kite backfill loaded on the VPS (13 Dec); gate items still open (recorded sessions, adjustment spot check, completeness report) | See [../marketdata.md](../marketdata.md) |
 | M3 Research and backtest | Engine and compliance loaders merged (ASM/GSM from NSE archive, PR #31); real-data runs wait for historical compliance evidence | See [../backtest.md](../backtest.md) |
