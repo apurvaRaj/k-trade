@@ -9,6 +9,7 @@ from typing import Any
 
 from algot.domain.types import Side
 from algot.strategy.base import Strategy
+from algot.strategy.multi_v01 import GapAndGoStrategy, PreviousDayBreakoutStrategy
 from algot.strategy.orb import ORB_DEFAULTS, ORB_GRID, OrbParams, OrbStrategy
 from algot.strategy.vwap_pullback import (
     VWAP_DEFAULTS,
@@ -17,7 +18,21 @@ from algot.strategy.vwap_pullback import (
     VwapPullbackStrategy,
 )
 
-Params = OrbParams | VwapParams
+
+@dataclass(frozen=True)
+class FixedParams:
+    """Multi-strategy v0.1 has no tunables (section 9: numbers frozen, no tuning).
+
+    ``index_filter`` exists only so the type matches the other params; it is unused.
+    """
+
+    index_filter: bool = True
+
+    def key(self) -> str:
+        return "multi-strategy-v0.1"
+
+
+Params = OrbParams | VwapParams | FixedParams
 
 
 @dataclass(frozen=True)
@@ -79,7 +94,10 @@ class Family:
 
 ORB = Family("orb", ORB_GRID, ORB_DEFAULTS, ("n", "k"), OrbStrategy)
 VWAP = Family("vwap", VWAP_GRID, VWAP_DEFAULTS, ("beta", "k_v", "m"), VwapPullbackStrategy)
-FAMILIES = {f.name: f for f in (ORB, VWAP)}
+# Multi-strategy v0.1 (single-run Gate 1 only; no grid, so no walk-forward or holdout use).
+GAP_GO = Family("gap_go", {}, FixedParams(), (), lambda side, _p: GapAndGoStrategy(side))
+PDB = Family("pdb", {}, FixedParams(), (), lambda side, _p: PreviousDayBreakoutStrategy(side))
+FAMILIES = {f.name: f for f in (ORB, VWAP, GAP_GO, PDB)}
 
 
 def parse_params(family: Family, text: str) -> Params:
@@ -104,4 +122,4 @@ def parse_params(family: Family, text: str) -> Params:
     return p
 
 
-__all__ = ["FAMILIES", "ORB", "VWAP", "Family", "Params", "parse_params"]
+__all__ = ["FAMILIES", "GAP_GO", "ORB", "PDB", "VWAP", "Family", "Params", "parse_params"]
