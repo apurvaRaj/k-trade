@@ -40,9 +40,11 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
 
 - Run 2bbde754 results are on the server under `/srv/algot/data/research/orb-20261216/<run id>/`
   (`report.md`, `report.json`, `trades_oos.csv`); `/srv/algot` is root-only, so read it with sudo.
-- **`trades_oos.csv` is header-only.** The report counts verified-label trades only (0 found), so the
-  236 OOS trades (110 long, 126 short) exist only as per-window aggregates in `report.json`. The
-  cost scenarios, concentration check and OOS tables in `report.md` are empty for the same reason.
+- **`trades_oos.csv` is header-only.** It holds the gate's set: enabled sides only, verified-label
+  trades only. Both sides were disabled (OOS expectancy <= 0), so it is empty, and the 236 OOS trades
+  (110 long, 126 short) exist only as per-window aggregates in `report.json`. The cost scenarios,
+  concentration check and OOS tables in `report.md` are empty for the same reason. Fixed going
+  forward: research runs now also write `trades_oos_all.csv` (all OOS trades, both sides).
 - From the aggregates: net about -Rs 3,489 over 236 trades (-Rs 14.8 a trade), avg -0.04 to -0.05R,
   win rate about 44.5%. Losses are concentrated in a few windows (long Feb to Apr 2025 and Apr to
   Jun 2026; short Feb to Jun 2026). Chosen parameters change almost every window.
