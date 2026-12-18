@@ -36,21 +36,21 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
   dashboard container at 22:03 IST; `/stopserver` and `/startserver` merged (PR 64, ADR-0028), not
   switched on. 17 Dec paper day: 22 signals, 1 trade, target exit.
 
-## 18 Dec 2026: ORB forensics (Phase 1) status
+## 18 Dec 2026: ORB forensics (Phase 1) result
 
-- Run 2bbde754 results are on the server under `/srv/algot/data/research/orb-20261216/<run id>/`
-  (`report.md`, `report.json`, `trades_oos.csv`); `/srv/algot` is root-only, so read it with sudo.
-- **`trades_oos.csv` is header-only.** It holds the gate's set: enabled sides only, verified-label
-  trades only. Both sides were disabled (OOS expectancy <= 0), so it is empty, and the 236 OOS trades
-  (110 long, 126 short) exist only as per-window aggregates in `report.json`. The cost scenarios,
-  concentration check and OOS tables in `report.md` are empty for the same reason. Fixed going
-  forward: research runs now also write `trades_oos_all.csv` (all OOS trades, both sides).
-- From the aggregates: net about -Rs 3,489 over 236 trades (-Rs 14.8 a trade), avg -0.04 to -0.05R,
-  win rate about 44.5%. Losses are concentrated in a few windows (long Feb to Apr 2025 and Apr to
-  Jun 2026; short Feb to Jun 2026). Chosen parameters change almost every window.
-- Next: add an all-trades CSV to the research output (small PR, Raj's yes), re-run the walk-forward
-  with the same frozen spec and seed, then do the by-stock, weekday, regime, MFE/MAE and bootstrap
-  analysis. No strategy rule changes.
+- Re-run e7a9b45a (same frozen spec, config and seed; server `/srv/algot/data/research/orb-20261218/`)
+  now writes `trades_oos_all.csv`: 236 OOS trades, same totals as run 2bbde754 (net -Rs 3,488.92).
+- **Main finding:** costs turn a small gross profit into a loss: gross +Rs 3,271, charges Rs 6,760
+  (Rs 28.6 a trade), net -Rs 3,489. Win rate 44.5%, net PF 0.92 (gross 1.09), max drawdown Rs 9,311.
+- **Regime:** trades with a same-day NIFTY trend of >= 0.3% in their direction made +Rs 13,153
+  (PF 1.83); flat days -Rs 5,369; against-trend days -Rs 11,273 (hindsight measure, descriptive only).
+  Stop exits: 76 trades, -1.23R avg, MFE only 0.45R (false breakouts); time exits +0.47R.
+- No stock concentration (129 symbols), but a few days drive results; day-bootstrap 95% CI of net
+  expectancy per trade is [-Rs 78, +Rs 53].
+- Full report, tables and the data: project files `k-trade/orb-forensics/` (not in the repo).
+- Next (Phase 2, needs Raj's yes, pre-registered, one filter at a time): a tradable NIFTY-trend filter
+  (check what the existing index-direction filter already tests first), cost-aware trade selection,
+  later-entry test.
 
 ## 14 Dec 2026 incident: 0 signals (fixed in PR 50)
 
