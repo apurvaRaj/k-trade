@@ -232,6 +232,10 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
     if args.backtest_command == "movers":
         return movers(args, settings)
     family: Family = FAMILIES[args.family]
+    if not family.grid and args.backtest_command != "run":
+        raise ConfigError(
+            f"{family.name} is multi-strategy v0.1: single `run` only (no walk-forward, no holdout)"
+        )
     rc = settings.config.research
     rec = _Recorder(args, settings)
     if args.backtest_command == "run":

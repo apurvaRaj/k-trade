@@ -116,3 +116,27 @@ def test_research_config_dates() -> None:
     assert ResearchConfig(data_start=date(2023, 1, 2), d_end=date(2026, 11, 30)).d_end
     with pytest.raises(ValidationError, match="before"):
         ResearchConfig(data_start=date(2026, 1, 2), d_end=date(2025, 1, 1))
+
+
+@pytest.mark.parametrize("family", ["gap_go", "pdb"])
+def test_run_multi_strategy_synthetic(
+    family: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(
+        [
+            "backtest", "run", "--env", "backtest", "--family", family, "--synthetic",
+            "--synthetic-days", "60", "--synthetic-instruments", "4",
+            "--no-record", "--out", str(tmp_path),
+        ]
+    )  # fmt: skip
+    assert code == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (Path(out["out"]) / "trades.csv").read_text().startswith("family,side")
+
+
+def test_multi_strategy_refuses_research(tmp_path: Path) -> None:
+    argv = [
+        "backtest", "research", "--env", "backtest", "--family", "pdb",
+        "--synthetic", "--no-record", "--out", str(tmp_path),
+    ]  # fmt: skip
+    assert main(argv) == ExitCode.CONFIG_ERROR
