@@ -26,7 +26,7 @@ spec: **ORB** (opening-range breakout on stocks in play) and **VWAP pullback** c
 4. **Venture stop Rs 25,000**, counting trading losses plus running costs (Kite Connect,
    VPS) as coded today. It latches in code and cannot be raised by config. **Raj decided on 18 Dec
    2026 that AWS and Kite bills are separate and outside this budget** (trades and trade costs
-   only); the code and specs are not yet changed, see "Scope decision" below.
+   only); spec v1.3 section 10 records it, the code is not yet changed, see "Scope decision" below.
 5. **No LLM in the runtime** signal, risk or order path (ADR-0009). LLMs are for research
    notes only.
 6. **Fail closed on missing compliance data**: an instrument-day without F&O ban, ASM/GSM
@@ -106,7 +106,7 @@ Start from `main`. GitHub's default branch may be an older `claude/...` branch, 
 | KNOWN ISSUE | VWAP pullback signals are rejected by the cost rule (stops 0.3 to 0.7% of price, about 1.0 to 1.5% needed). Not a bug; do not loosen the rule without Raj |
 | KNOWN ISSUE | A paper fill and a real fill may differ slightly; paper results are an estimate |
 
-**Scope decision (Raj, 18 Dec 2026):** AWS and Kite monthly bills are tracked separately and are NOT part of the Rs 25,000 loss budget. The trading system accounts only for actual trades and trade costs (brokerage, charges, spread and slippage). **Not yet reflected in code or the frozen specs:** hard rule 4 as coded, the `running_costs` ledger, gate A10 and `vps_monthly_inr` still count running costs. Changing them needs a code PR (and an ADR for the ceiling) and spec v1.4 for A10; until Raj says go, treat the code and specs as they are.
+**Scope decision (Raj, 18 Dec 2026):** AWS and Kite monthly bills are tracked separately and are NOT part of the Rs 25,000 loss budget. The trading system accounts only for actual trades and trade costs (brokerage, charges, spread and slippage). **Not yet reflected in code or the frozen specs:** hard rule 4 as coded, the `running_costs` ledger, gate A10 and `vps_monthly_inr` still count running costs. The spec side is done: spec v1.3 section 10 (pre-registered amendment, PR 66) removes gate A10 and running costs from the Rs 25,000 limit. Still to do: a code PR (and an ADR for the ceiling) for hard rule 4, `running_costs` and `vps_monthly_inr`; until then the code is stricter than the spec. v1.2's own text is unchanged.
 
 ### Server state (17 Dec 2026, from threads; verify before acting)
 
@@ -118,7 +118,7 @@ EC2 `i-0825d9c228688dc8a` ("my-ec2-server-mumbai", m7i-flex.large, ap-south-1a, 
 2. **`/stopserver`**: add an inline policy `algot-self-stop` (stop this one instance) to role `algot-backup-writer`. **`/startserver`**: create the second bot, the Lambda `algot-power-bot` and its webhook. Exact steps: docs/alerts.md, "Start and stop the server". Then say "go" so a session deploys it after a close (image rebuild, `up -d engine`, `install.sh`).
 3. **Long backtests**: move or pause the EventBridge 17:00 stop (suggested 23:30 for 17 to 23 Dec) and leave the PC on, or runs get killed. Confirm before starting any run longer than the time to 17:00.
 4. **Spec v1.3**: merge PR 66; then say go for the strategy-code PR.
-5. A10 and running costs: Raj decided 18 Dec that AWS and Kite bills are outside the loss budget (see "Scope decision"). Needs his go for the code PR and spec v1.4; until then `vps_monthly_inr` 3,020 stays in A10.
+5. A10 and running costs: Raj decided 18 Dec that AWS and Kite bills are outside the loss budget (see "Scope decision"). Spec v1.3 section 10 removes A10; the code PR to match needs his go. Until then `vps_monthly_inr` 3,020 stays in the code.
 6. Telegram `/status` test (unconfirmed since 15 Dec) and the first phone `/login` check.
 
 Verification on `main` 1c22ddd, 13 Dec 2026 (not re-run for this docs update; PR 44 reported 537 passed, 96% coverage after merging `main`): ruff format and check, mypy --strict (85 files),

@@ -153,7 +153,7 @@ Gate F0 (included by owner decision, 18 Dec 2026), run only after v1.3 is frozen
 
 **Holdout.** As v1.2 s8.5: final 6 months, **one holdout run per family, ever, recorded in the database**. G1, G2 each get their own single run on 12 Jun to 11 Dec 2026, after their own walk-forward and robustness runs pass. **The ORB holdout stays untouched and unspent.** The holdout period is shared by several families; the report must say how many families have used it, because the more families that look at the same months, the weaker a positive result there becomes. No family is run on the holdout unless it has passed A1 to A4 and A6 to A10 on walk-forward data first.
 
-**Pass gates.** Identical to v1.2 s10: A1 at least 300 OOS trades (walk-forward plus holdout, enabled sides), A2 profit factor ≥ 1.2 base and > 1.0 stress, A3 two-way bootstrap lower bound > 0, A4 at least 8 windows with at least two thirds positive, A5 holdout net expectancy > 0, A6 ±20% robustness on numeric tunables (G1: g, k; G2: k, s), A7 no instrument above 15% of profit, A8 drawdown below ₹10,000, A9 verified labels, A10 monthly net P&L above running costs (Kite ₹500 plus the VPS bill). Multiple testing: each family must pass on its own; testing several and keeping the best is not allowed.
+**Pass gates.** Identical to v1.2 s10: A1 at least 300 OOS trades (walk-forward plus holdout, enabled sides), A2 profit factor ≥ 1.2 base and > 1.0 stress, A3 two-way bootstrap lower bound > 0, A4 at least 8 windows with at least two thirds positive, A5 holdout net expectancy > 0, A6 ±20% robustness on numeric tunables (G1: g, k; G2: k, s), A7 no instrument above 15% of profit, A8 drawdown below ₹10,000, A9 verified labels. **A10 (running-cost gate) is removed, see section 10.** Multiple testing: each family must pass on its own; testing several and keeping the best is not allowed.
 
 **Search count.** G1 72, G2 36, G3 none. The report states the number actually run, including reruns.
 
@@ -163,9 +163,27 @@ Gate F0 (included by owner decision, 18 Dec 2026), run only after v1.3 is frozen
 - ORB and VWAP pullback rules: unchanged. The ORB walk-forward failed in the 16 Dec run; v1.3 does not revise ORB. A revised ORB would be a separate, pre-registered spec.
 - No code, config, server or backtest change is made by this draft. After approval, a separate PR adds the strategy code, bumps `SPEC_VERSION` to "1.3" and adds tests. Research runs need the owner's separate go-ahead and the server schedule decision (17:00 auto-stop).
 
-## 9. Owner decisions (18 Dec 2026, both decided before freezing)
+## 9. Owner decisions (18 Dec 2026, decided before freezing)
 
 1. Feasibility pre-check (section 6): **yes, included.**
 2. Gap fade G3: **left out.**
 
 Not a decision but flagged: G2's stop is the most exposed to the cost rule. If the pre-check shows no pass window for a side, that side is dropped rather than the rule loosened.
+
+## 10. Pre-registered amendment: running costs leave the gates (owner decision, 18 Dec 2026)
+
+Decided before any G1 or G2 code or run exists, so it is pre-registered and cannot be tuned to a result. The owner decided that the AWS and Kite monthly bills are tracked separately and are not part of the system's accounting. The system only judges actual trades and trade costs.
+
+| Item | v1.2 | v1.3 (this amendment) |
+|---|---|---|
+| Gate A10 (monthly net P&L above Kite ₹500 plus the VPS bill) | Required | **Removed for every family.** A1 to A9 are unchanged. |
+| ₹25,000 venture stop | Counts trading losses plus running costs | **Counts trading losses and trade costs only** (brokerage, statutory charges, spread and slippage). AWS and Kite bills are excluded. The ₹25,000 amount is unchanged. |
+| Trade-level cost rule (v1.2 s4.5: R ≥ 3 × round-trip cost; s6 cost model and stress) | Required | **Unchanged and kept.** Section 1 of this spec still applies in full. |
+| Reports | Worst cumulative loss against the ₹25,000 venture stop | Same, computed on trading losses and trade costs only. The report may show running costs as information, outside any gate or limit. |
+
+Effects:
+
+- The earlier ORB walk-forward (16 Dec) is not re-scored: it fails A2, A3, A4, A6 and A7 regardless of A10, and the ORB holdout stays unspent. VWAP pullback has not been run, so no result changes.
+- Removing A10 makes a thin-edge family easier to pass on the monthly-profit test. It does not touch the cost rule, the bootstrap, profit factor, drawdown or any other gate, so the evidence bar for an edge is unchanged. The report states that A10 no longer applies.
+- **Code is not changed by this amendment.** The venture stop (hard rule 4), the `running_costs` ledger and `research.vps_monthly_inr` still behave as before until a separate code PR (with an ADR for the ceiling) makes them match. Until then the code is stricter than the spec, which is the safe side.
+
