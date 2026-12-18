@@ -36,6 +36,20 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
   dashboard container at 22:03 IST; `/stopserver` and `/startserver` merged (PR 64, ADR-0028), not
   switched on. 17 Dec paper day: 22 signals, 1 trade, target exit.
 
+## 18 Dec 2026: ORB forensics (Phase 1) status
+
+- Run 2bbde754 results are on the server under `/srv/algot/data/research/orb-20261216/<run id>/`
+  (`report.md`, `report.json`, `trades_oos.csv`); `/srv/algot` is root-only, so read it with sudo.
+- **`trades_oos.csv` is header-only.** The report counts verified-label trades only (0 found), so the
+  236 OOS trades (110 long, 126 short) exist only as per-window aggregates in `report.json`. The
+  cost scenarios, concentration check and OOS tables in `report.md` are empty for the same reason.
+- From the aggregates: net about -Rs 3,489 over 236 trades (-Rs 14.8 a trade), avg -0.04 to -0.05R,
+  win rate about 44.5%. Losses are concentrated in a few windows (long Feb to Apr 2025 and Apr to
+  Jun 2026; short Feb to Jun 2026). Chosen parameters change almost every window.
+- Next: add an all-trades CSV to the research output (small PR, Raj's yes), re-run the walk-forward
+  with the same frozen spec and seed, then do the by-stock, weekday, regime, MFE/MAE and bootstrap
+  analysis. No strategy rule changes.
+
 ## 14 Dec 2026 incident: 0 signals (fixed in PR 50)
 
 - **What happened.** On the first live paper day the engine evaluated only the first few stocks
