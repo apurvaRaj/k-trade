@@ -1,6 +1,6 @@
-# AlgoT M0 Research Specification v1.3 (DRAFT)
+# AlgoT M0 Research Specification v1.3
 
-Status: **draft for owner review, not frozen. Owner decisions of 18 Dec 2026 recorded: counts-only pre-check included (section 6); gap fade G3 left out (section 5).** Freeze approval is still pending. Nothing in this file may be run, coded or used to start a backtest until the owner approves it in their own words (CLAUDE.md hard rule 2 and 9). On approval the file is renamed `m0-research-spec-v1.3.md` and its status line is changed. Date: 18 Dec 2026 · Milestone: M0 (research extension).
+Status: **frozen, approved by the owner on 18 Dec 2026** ("freeze the draft", after deciding both open points the same day). Adds families G1 and G2 to v1.2, which stays frozen and unchanged. Date: 18 Dec 2026 · Milestone: M0 (research extension). Approval freezes the rules only. Strategy code, the `SPEC_VERSION` bump to "1.3", the pre-check and every research run each need their own PR or the owner's separate go-ahead. Any later change to a rule or frozen value creates spec v1.4.
 
 **v1.2 stays frozen and is not edited.** Every v1.2 rule, frozen value, gate and method applies unchanged to the new families, unless a section below says "new". Section numbers like "v1.2 s6" point into `m0-research-spec-v1.2.md`. v1.3 only adds two strategy families  and one pre-check. It changes nothing for ORB or VWAP pullback.
 
@@ -163,7 +163,7 @@ Gate F0 (included by owner decision, 18 Dec 2026), run only after v1.3 is frozen
 - ORB and VWAP pullback rules: unchanged. The ORB walk-forward failed in the 16 Dec run; v1.3 does not revise ORB. A revised ORB would be a separate, pre-registered spec.
 - No code, config, server or backtest change is made by this draft. After approval, a separate PR adds the strategy code, bumps `SPEC_VERSION` to "1.3" and adds tests. Research runs need the owner's separate go-ahead and the server schedule decision (17:00 auto-stop).
 
-## 9. Owner decisions (18 Dec 2026)
+## 9. Owner decisions (18 Dec 2026, both decided before freezing)
 
 1. Feasibility pre-check (section 6): **yes, included.**
 2. Gap fade G3: **left out.**
