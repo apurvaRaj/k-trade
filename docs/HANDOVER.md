@@ -48,9 +48,23 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
 - No stock concentration (129 symbols), but a few days drive results; day-bootstrap 95% CI of net
   expectancy per trade is [-Rs 78, +Rs 53].
 - Full report, tables and the data: project files `k-trade/orb-forensics/` (not in the repo).
-- Next (Phase 2, needs Raj's yes, pre-registered, one filter at a time): a tradable NIFTY-trend filter
-  (check what the existing index-direction filter already tests first), cost-aware trade selection,
-  later-entry test.
+- **Phase 2 (analysis only on the same 236 trades, no new backtest, 18 Dec):**
+  - NIFTY-trend filter: the engine already requires NIFTY beyond its day open in the trade's direction
+    (231 of 236 trades pass). More NIFTY strength at signal time was worse (top third of NIFTY move since
+    open: -Rs 7,892, PF 0.52; bottom third +Rs 4,956, PF 1.45). NIFTY vs its running average: no clean rule.
+    The hindsight "with trend" result does not become a filter.
+  - Cost-aware selection: no value (cost is about 0.08R a trade, fixed by sizing; gross edge about 0.04R).
+    Widest-stop quartile (1.75 to 5.12% of price) loses even gross (-Rs 2,272); tightest quartile (0.65 to
+    1.10%) +Rs 1,407 net (PF 1.13).
+  - Later entry: entries at or after 10:00 +Rs 2,653 (74 trades, PF 1.3) vs before 10:00 -Rs 6,142
+    (162 trades, PF 0.8), but it does not hold across halves (+2,818 first half, -166 second half).
+  - All confidence intervals include zero; several cuts were tried on one sample.
+- **Leads, not pre-registered and not run** (spec v1.2 and v1.3 are frozen; testing either needs a new
+  spec version, Raj's yes, and fresh data, never the unspent holdout): (1) no entries before 10:00;
+  (2) a cap on stop distance of about 1.1% of price or tighter. Candidate use: test them on the new
+  gap-and-go and previous-day-breakout strategies once their cost pre-check (F0) passes, not as an ORB v2.
+- Suggested view (Claude, 18 Dec): stop tuning ORB. Costs are about twice the gross edge at Rs 1L and 1x
+  sizing; whether any intraday strategy can clear them is for Raj to decide.
 
 ## 14 Dec 2026 incident: 0 signals (fixed in PR 50)
 
