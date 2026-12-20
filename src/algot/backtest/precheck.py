@@ -1,0 +1,190 @@
+"""F0, the counts-only cost-rule feasibility pre-check (M0 spec v1.3, section 6).
+
+For each new family (G1, G2), side, stop type and liquidity bucket it counts the
+instrument-days where the entry trigger fires and R passes the cost floor and the width cap.
+No fill is simulated and no P&L is computed, so it uses up no test.
+
+Pre-registered choices (fixed in this file before any count was read):
+- Triggers use the most permissive grid values (G1: g = 1%, k = 2.0; G2: k = 1.0), so the
+  count is an upper bound. A family that cannot reach the threshold even then cannot reach A1.
+- Projected trades = passing signals whose session falls inside the walk-forward test
+  windows, summed over both sides using each side's best stop type. Slot limits, daily loss
+  caps and unfilled entries are ignored, which again makes it an upper bound.
+- Threshold: ``MIN_PROJECTED_TRADES`` = 300 (spec v1.3 section 6). Below it the family is
+  dropped. A side with no passing instrument-day in any bucket is dropped.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from algot.backtest.dataset import Dataset
+from algot.backtest.runner import DayBars, _bar_ts
+from algot.backtest.universe import CompliancePolicy, UniverseBuilder, UniverseKind
+from algot.backtest.walkforward import Plan
+from algot.domain.types import Side
+from algot.risk.costs import BASE, CostModel
+from algot.risk.sizing import SizingLimits, size_entry
+from algot.strategy.base import SESSION_BARS, Strategy
+from algot.strategy.v13 import (
+    G1GapAndGoStrategy,
+    G1Params,
+    G2Params,
+    G2PreviousDayBreakoutStrategy,
+)
+
+MIN_PROJECTED_TRADES = 300
+BUCKETS = ("A", "B", "C")
+
+# family -> stop label -> factory(side). Permissive trigger values, one entry per stop choice.
+CONFIGS: dict[str, dict[str, Callable[[Side], Strategy]]] = {
+    "g1": {
+        stop: (lambda side, stop=stop: G1GapAndGoStrategy(side, G1Params(g=0.01, k=2.0, stop=stop)))  # type: ignore[misc]
+        for stop in ("range_opposite", "range_mid", "atr")
+    },
+    "g2": {
+        f"s={s:g}": (lambda side, s=s: G2PreviousDayBreakoutStrategy(side, G2Params(k=1.0, s=s)))  # type: ignore[misc]
+        for s in (0.25, 0.35, 0.5)
+    },
+}
+
+
+@dataclass
+class Cell:
+    triggers: int = 0
+    passed: int = 0
+    passed_oos: int = 0
+    reasons: Counter[str] = field(default_factory=Counter)
+
+
+Key = tuple[str, str, str, str]  # family, side, stop, bucket
+
+
+def run_precheck(
+    dataset: Dataset, plan: Plan, families: tuple[str, ...] = ("g1", "g2")
+) -> dict[Key, Cell]:
+    oos = [(w.test_start, w.test_end) for w in plan.windows]
+    sessions = [d for d in dataset.sessions() if plan.first <= d <= plan.pre_holdout_end]
+    builder = UniverseBuilder(dataset, UniverseKind.ACCEPTANCE, CompliancePolicy.FAIL_CLOSED)
+    model = CostModel(scenario=BASE)
+    limits = SizingLimits()
+    cells: dict[Key, Cell] = defaultdict(Cell)
+    for day in sessions:
+        uni = builder.build(day)
+        bars = DayBars.load(dataset, day, uni.members)
+        ctx = {t: m.ctx for t, m in uni.members.items()}
+        in_oos = any(a <= day <= b for a, b in oos)
+        for fam in families:
+            for stop, make in CONFIGS[fam].items():
+                for side in (Side.LONG, Side.SHORT):
+                    strat = make(side)
+                    strat.start_day(day, ctx)
+                    for idx in range(SESSION_BARS):
+                        props = strat.on_bar_close(
+                            _bar_ts(day, idx), bars.by_idx[idx], bars.index_bars.get(idx)
+                        )
+                        for p in props:
+                            m = uni.members[p.token]
+                            sz = size_entry(
+                                ref_price=p.ref_price,
+                                stop=p.stop_trigger,
+                                atr=m.ctx.atr,
+                                bucket=m.bucket,
+                                tick=m.ctx.tick,
+                                limits=limits,
+                                model=model,
+                            )
+                            c = cells[(fam, side.value, stop, m.bucket)]
+                            c.triggers += 1
+                            if sz.approved:
+                                c.passed += 1
+                                c.passed_oos += in_oos
+                            else:
+                                c.reasons[sz.reason or "other"] += 1
+    return dict(cells)
+
+
+def summarise_precheck(cells: dict[Key, Cell]) -> dict[str, object]:
+    """Per-family verdict by the pre-registered rule."""
+    out: dict[str, object] = {}
+    for fam in sorted({k[0] for k in cells}):
+        sides: dict[str, dict[str, object]] = {}
+        total = 0
+        for side in ("long", "short"):
+            by_stop: dict[str, int] = defaultdict(int)
+            any_pass = False
+            for (f, s, stop, _b), c in cells.items():
+                if f == fam and s == side:
+                    by_stop[stop] += c.passed_oos
+                    any_pass = any_pass or c.passed > 0
+            best = max(by_stop.items(), key=lambda kv: kv[1], default=("", 0))
+            sides[side] = {
+                "dropped": not any_pass,
+                "best_stop": best[0],
+                "projected_oos": best[1] if any_pass else 0,
+            }
+            total += int(sides[side]["projected_oos"])  # type: ignore[call-overload]
+        out[fam] = {
+            "sides": sides,
+            "projected_oos_trades": total,
+            "threshold": MIN_PROJECTED_TRADES,
+            "dropped": total < MIN_PROJECTED_TRADES,
+        }
+    return out
+
+
+def precheck_markdown(
+    cells: dict[Key, Cell], summary: dict[str, object], plan: Plan, meta: Mapping[str, object]
+) -> str:
+    lines = [
+        "# F0 cost-rule pre-check (spec v1.3 section 6)",
+        "",
+        f"Threshold written before the count: **{MIN_PROJECTED_TRADES}** projected trades "
+        "inside the walk-forward test windows (both sides, each side's best stop type). "
+        "Triggers use the most permissive grid values, so every figure is an upper bound. "
+        "Counts only: no fills, no P&L.",
+        "",
+        f"Pre-holdout period {plan.first} to {plan.pre_holdout_end}; "
+        f"{len(plan.windows)} test windows. Data hash `{meta.get('data_hash')}`, "
+        f"git `{meta.get('git_sha')}`.",
+        "",
+        "| Family | Side | Stop | Bucket | Triggers | Pass the cost rule | Pass in OOS windows | "
+        "Main reject reasons |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for (fam, side, stop, bucket), c in sorted(cells.items()):
+        why = ", ".join(f"{k} {v}" for k, v in c.reasons.most_common(3))
+        lines.append(
+            f"| {fam} | {side} | {stop} | {bucket} | {c.triggers} | {c.passed} | "
+            f"{c.passed_oos} | {why} |"
+        )
+    lines += ["", "## Verdict by the pre-registered rule", ""]
+    for fam, info in summary.items():
+        d: Any = info
+        verdict = "DROPPED (cannot reach A1)" if d["dropped"] else "goes to walk-forward"
+        lines.append(
+            f"- **{fam}**: projected {d['projected_oos_trades']} OOS trades "
+            f"vs {MIN_PROJECTED_TRADES}: {verdict}"
+        )
+        for side, s in d["sides"].items():
+            note = (
+                "side dropped, no instrument-day passes"
+                if s["dropped"]
+                else (f"best stop {s['best_stop']}, {s['projected_oos']} in OOS windows")
+            )
+            lines.append(f"  - {side}: {note}")
+    return "\n".join(lines) + "\n"
+
+
+__all__ = [
+    "BUCKETS",
+    "CONFIGS",
+    "MIN_PROJECTED_TRADES",
+    "Cell",
+    "precheck_markdown",
+    "run_precheck",
+    "summarise_precheck",
+]

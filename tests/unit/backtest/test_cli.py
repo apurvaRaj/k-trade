@@ -140,3 +140,23 @@ def test_multi_strategy_refuses_research(tmp_path: Path) -> None:
         "--synthetic", "--no-record", "--out", str(tmp_path),
     ]  # fmt: skip
     assert main(argv) == ExitCode.CONFIG_ERROR
+
+
+def test_precheck_synthetic(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F0 writes counts only (no P&L) and a verdict by the pre-registered rule."""
+    monkeypatch.setattr(walkforward, "TRAIN_MONTHS", 2)
+    monkeypatch.setattr(walkforward, "HOLDOUT_MONTHS", 1)
+    code = main(
+        [
+            "backtest", "precheck", "--env", "backtest", "--synthetic",
+            "--synthetic-days", "120", "--synthetic-instruments", "3",
+            "--no-record", "--out", str(tmp_path),
+        ]
+    )  # fmt: skip
+    assert code == 0
+    md = (next(tmp_path.iterdir()) / "precheck.md").read_text()
+    assert "F0 cost-rule pre-check" in md
+    assert "300" in md
+    assert "net" not in md.lower().replace("network", "")  # counts only, no P&L

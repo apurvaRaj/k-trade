@@ -100,6 +100,7 @@ def run_research(
             robustness=robust,
             holdout=None,
             vps_monthly=vps_monthly,
+            a10_applies=family.a10_applies,
             seed=seed,
             resamples=resamples,
             compliance_gaps=dataset.compliance_gaps(plan.first, plan.pre_holdout_end),

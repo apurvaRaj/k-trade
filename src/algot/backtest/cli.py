@@ -70,6 +70,18 @@ def add_parser(sub: Any, common: Common) -> None:
     res.add_argument("--d-end", type=date.fromisoformat)
     res.add_argument("--completeness", type=Path, help="M2 completeness report (Markdown)")
 
+    pre = bsub.add_parser(
+        "precheck", help="F0: counts-only cost-rule feasibility for G1 and G2 (spec v1.3 s6)"
+    )
+    common(pre)
+    pre.add_argument("--synthetic", action="store_true", help="use the generated test market")
+    pre.add_argument("--synthetic-days", type=int, default=760)
+    pre.add_argument("--synthetic-instruments", type=int, default=8)
+    pre.add_argument("--no-record", action="store_true", help="do not write a runs row")
+    pre.add_argument("--data-start", type=date.fromisoformat)
+    pre.add_argument("--d-end", type=date.fromisoformat)
+    pre.add_argument("--out", type=Path, help="output directory (default research.output_dir)")
+
     hold = cmd("holdout", "the one holdout run for a family (spends it)")
     hold.add_argument("--report", type=Path, required=True, help="research report.json")
     hold.add_argument("--confirm-holdout", action="store_true")
@@ -228,9 +240,42 @@ def _latest_session(engine: Any) -> date:
     return d
 
 
+def precheck(args: argparse.Namespace, settings: Settings) -> int:
+    """F0 (spec v1.3 section 6): counts only, pre-holdout sessions only, no P&L."""
+    from algot.backtest.precheck import precheck_markdown, run_precheck, summarise_precheck
+
+    rc = settings.config.research
+    first = args.data_start or rc.data_start
+    d_end = args.d_end or rc.d_end
+    if args.synthetic:
+        first = first or date(2023, 1, 2)
+        ds = _dataset(args, settings, first, first)
+        d_end = args.d_end or ds.sessions()[-1]
+    elif first is None or d_end is None:
+        raise ConfigError("precheck needs research.data_start and research.d_end")
+    else:
+        ds = _dataset(args, settings, first, d_end)
+    plan = plan_windows(first, d_end)
+    rec = _Recorder(args, settings)
+    notes = {"kind": "precheck_f0", "spec_version": SPEC_VERSION, "d_end": d_end}
+    git = rec.start("f0", ds.data_hash(), False, notes)
+    cells = run_precheck(ds, plan)
+    summary = summarise_precheck(cells)
+    meta = {"data_hash": ds.data_hash(), "git_sha": git}
+    out = _out_dir(args, settings, rec.run_id or "precheck")
+    md = precheck_markdown(cells, summary, plan, meta)
+    _write(out / "precheck.md", md)
+    _write(out / "precheck.json", dumps({"summary": summary, "meta": meta}))
+    rec.finish("COMPLETED", {**notes, "out": str(out)})
+    print(md)
+    return 0
+
+
 def run(args: argparse.Namespace, settings: Settings) -> int:
     if args.backtest_command == "movers":
         return movers(args, settings)
+    if args.backtest_command == "precheck":
+        return precheck(args, settings)
     family: Family = FAMILIES[args.family]
     if not family.grid and args.backtest_command != "run":
         raise ConfigError(
