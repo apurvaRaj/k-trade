@@ -97,7 +97,7 @@ ORB and VWAP keep it. Run order: `algot backtest precheck --env backtest` (F0, c
 `backtest/precheck.py`), then `algot backtest research --family g1|g2` for a family that
 survives F0, then the one holdout only for a side that passes the walk-forward gate.
 
-Interpretation choices (spec v1.3 is silent; please confirm or correct):
+Interpretation choices (spec v1.3 is silent; **all four confirmed by Raj on 21 Dec 2026**):
 
 1. G1 ranks all instruments that pass gap, 8% cap, RVOL_5 and "gap holds", both sides together,
    top 20 by RVOL_5, then each side keeps its own (as ORB).
