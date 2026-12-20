@@ -17,6 +17,10 @@ real order: no Kite order adapter exists before M6. There is no HTTP API yet; th
 **Branch:** work from `main`. GitHub's default branch may still point at an older
 `claude/...` branch that is far behind `main`; check out `main` explicitly.
 
+**Research status (20 Dec 2026):** ORB and VWAP pullback failed the walk-forward, and all four
+strategies (ORB, VWAP pullback, gap-and-go, previous-day breakout) failed the Gate 1 baseline
+runs. The holdout is unspent. Details in [CLAUDE.md](CLAUDE.md) and [docs/HANDOVER.md](docs/HANDOVER.md).
+
 New contributors and Claude sessions: start with [CLAUDE.md](CLAUDE.md) and
 [docs/HANDOVER.md](docs/HANDOVER.md).
 

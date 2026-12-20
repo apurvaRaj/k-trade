@@ -1,6 +1,6 @@
 # Handover
 
-Status of AlgoT as of **17 Dec 2026** (`main` 180eac1; server on `main` bdb19a1 plus the PR 63 dashboard container, PR 64 files present but not switched on), for a Claude session (or person) picking
+Status of AlgoT as of **20 Dec 2026** (`main` 3ad25eb; server checkout on `main`, PR 64 files present but not switched on), for a Claude session (or person) picking
 up the work. Read [CLAUDE.md](../CLAUDE.md) first: hard rules, stack, commands, PR process, and
 the status table with decisions and next steps. This file adds the milestone detail, open
 questions and the ADR index. Where this file and the code differ, the code and ADRs win.
@@ -15,7 +15,7 @@ phone commands, S3 backups, the Telegram Kite login and the internet-facing dash
 (live since Mon 14 Dec). About 65 million one-minute Kite bars (280 symbols) are loaded.
 **The first real-data research result is in: ORB failed the walk-forward gate** (both sides
 negative out of sample; holdout unspent). VWAP pullback also failed the walk-forward on 18 Dec (run 7056f24e, holdout unspent); gap-and-go and
-previous-day breakout are specified in spec v1.3 (approved and frozen 18 Dec 2026, PR 66; no code or run yet). The binding obstacle is cost
+previous-day breakout are specified in spec v1.3 (approved and frozen 18 Dec 2026, PR 66) and coded (PRs 71, 72). **All four strategies failed the Gate 1 baselines** (see below). The binding obstacle is cost
 economics, not signals. (Rs 3,520 a month of AWS and Kite bills was counted against research gate A10; Raj decided on 18 Dec that those bills are tracked separately and are outside the Rs 25,000 loss budget. Spec v1.3 section 10 removes A10 and the running-cost part of the limit; code not yet changed, needs a code PR.) **No code
 can place a real order.** Current status, "Pending for Raj" list and server state are in
 [CLAUDE.md](../CLAUDE.md); server details in [deploy.md](deploy.md).
@@ -36,6 +36,11 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
   dashboard container at 22:03 IST; `/stopserver` and `/startserver` merged (PR 64, ADR-0028), not
   switched on. 17 Dec paper day: 22 signals, 1 trade, target exit.
 
+## Gate 1 baselines: FAIL (recorded 20 Dec 2026)
+
+- Gate 1 baselines (multi-strategy spec v0.1): single runs, default settings, both sides, base costs, 12 Feb 2024 to 11 Jun 2026, holdout unspent. **All four failed:** ORB 847 trades, net -Rs 64,907; VWAP pullback 536, -Rs 39,896; gap-and-go 309, -Rs 18,374; previous-day breakout 1,979, -Rs 181,467. Results: server `/srv/algot/data/research/gate1-20261218/`, Raj's PC `E:\ClaudeFolder_MAccount\gate1\`.
+- Server (as reported): checkout now `main`; research jobs image rebuilt, old image tagged `algot-jobs:pre-gate1`; server left on after the runs.
+
 ## 18 Dec 2026: ORB forensics (Phase 1) result
 
 - Re-run e7a9b45a (same frozen spec, config and seed; server `/srv/algot/data/research/orb-20261218/`)
@@ -48,7 +53,7 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
 - No stock concentration (129 symbols), but a few days drive results; day-bootstrap 95% CI of net
   expectancy per trade is [-Rs 78, +Rs 53].
 - Full report, tables and the data: project files `k-trade/orb-forensics/` (not in the repo).
-- **Phase 2 (analysis only on the same 236 trades, no new backtest, 18 Dec):**
+- **Phase 2 (analysis only on the same 236 trades, no new backtest, 18 Dec; PR 73). Result: no tradable fix.**
   - NIFTY-trend filter: the engine already requires NIFTY beyond its day open in the trade's direction
     (231 of 236 trades pass). More NIFTY strength at signal time was worse (top third of NIFTY move since
     open: -Rs 7,892, PF 0.52; bottom third +Rs 4,956, PF 1.45). NIFTY vs its running average: no clean rule.
@@ -59,8 +64,8 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
   - Later entry: entries at or after 10:00 +Rs 2,653 (74 trades, PF 1.3) vs before 10:00 -Rs 6,142
     (162 trades, PF 0.8), but it does not hold across halves (+2,818 first half, -166 second half).
   - All confidence intervals include zero; several cuts were tried on one sample.
-- **Leads, not pre-registered and not run** (spec v1.2 and v1.3 are frozen; testing either needs a new
-  spec version, Raj's yes, and fresh data, never the unspent holdout): (1) no entries before 10:00;
+- **Leads, not pre-registered and not run** (spec v1.2 and v1.3 are frozen; testing either must first be pre-registered as
+  spec v1.4, Raj's yes, and fresh data, never the unspent holdout): (1) no entries before 10:00;
   (2) a cap on stop distance of about 1.1% of price or tighter. Candidate use: test them on the new
   gap-and-go and previous-day-breakout strategies once their cost pre-check (F0) passes, not as an ORB v2.
 - Suggested view (Claude, 18 Dec): stop tuning ORB. Costs are about twice the gross edge at Rs 1L and 1x
@@ -99,7 +104,7 @@ can place a real order.** Current status, "Pending for Raj" list and server stat
 | M0 v1.3 | Frozen, approved 18 Dec (adds gap-and-go G1 and previous-day range breakout G2; gap fade left out; counts-only cost-rule pre-check F0 included). Rules only: strategy code, `SPEC_VERSION` "1.3" bump, pre-check and runs still to do. ORB holdout untouched | [research/m0-research-spec-v1.3.md](research/m0-research-spec-v1.3.md) |
 | M1 Foundation | Done (PR #2) | [architecture/README.md](architecture/README.md) |
 | M2 Market data | Code merged; backfill done on the VPS. Gate still to do: five recorded live sessions plus `eod` (settles the pre-open volume convention), adjustment spot check, completeness report | [marketdata.md](marketdata.md) |
-| M3 Research backtests | Engine and loaders merged. **ORB real-data run 16 Dec: FAIL** (run 2bbde754, report under `/srv/algot/data/research/orb-20261216/` on the server and `algot-exports\\orb-2bbde754` on Raj's PC). **VWAP real-data run 18 Dec: FAIL** (run 7056f24e, report under `/srv/algot/data/research/vwap-20261218/` on the server; both sides disabled, 239 OOS trades before disabling, net about -Rs 17,800; holdout unspent) | [backtest.md](backtest.md), [compliance.md](compliance.md) |
+| M3 Research backtests | Engine and loaders merged. **ORB real-data run 16 Dec: FAIL** (run 2bbde754, report under `/srv/algot/data/research/orb-20261216/` on the server and `algot-exports\\orb-2bbde754` on Raj's PC). **VWAP real-data run 18 Dec: FAIL** (run 7056f24e, report under `/srv/algot/data/research/vwap-20261218/` on the server; both sides disabled, 239 OOS trades before disabling, net about -Rs 17,848, cost floor rejected 1,905 signals; holdout not run). **Gate 1 baselines: all four strategies FAIL** (`/srv/algot/data/research/gate1-20261218/`) | [backtest.md](backtest.md), [compliance.md](compliance.md) |
 | M4 Trading engine (paper) | M4a to M4c merged (PRs #22, #24, #26, #27, #29, #31, #32); tick recording, daily backup, price-band and margin checks and audit trail (PRs #35 to #39, deployed); D9 exit safety (PR #44, on `main`, not deployed). Some traceability rows still `planned` | [oms.md](oms.md), ADR-0021 to 0023 |
 | Dashboard (ADR-0024, 0027) | v1, v2 redesign, charts, open-position fix merged (PRs #42 to #46, #55, #62, #63) and deployed; public at https://ktrade.duckdns.org behind nginx, basic auth, fail2ban | [dashboard.md](dashboard.md) |
 | M5 Production readiness | Not started | |
@@ -123,7 +128,7 @@ PRs: <https://github.com/apurvaRaj/k-trade/pulls?q=is%3Apr>.
 | Failed-step alert (18a) | Built (ADR-0025): every pre-open, backup and off-server unit has `OnFailure=algot-notify@%n.service` (Telegram from the host). Not on the server yet | `deploy/systemd/`, `deploy/notify.sh` | `telegram.env` | Install with the next deploy ([alerts.md](alerts.md)) |
 | Deploy PR 64 (ADR-0028) | Files on the server, engine not restarted | `deploy/`, `engine/telegram_ops.py`, [alerts.md](alerts.md) | Raj's AWS steps: `algot-self-stop` policy, second bot, Lambda `algot-power-bot` | After a close and Raj's go: rebuild, `up -d engine`, `install.sh` |
 | VWAP pullback research | Done 18 Dec: FAIL (run 7056f24e, 7.5 h) | `backtest/`, [backtest.md](backtest.md) | None | Decide next research stage with Raj (spec v1.3 strategies) |
-| Spec v1.3 code and pre-check | Spec approved 18 Dec (PR 66, merge is Raj's). Next: strategy code for G1 and G2, `SPEC_VERSION` 1.3, then the counts-only cost-rule pre-check (F0) before any walk-forward | `docs/research/` | Raj's go-ahead for each step | Separate PRs; no run before F0 and Raj's go on the server schedule |
+| Spec v1.3 strategies | Spec merged (PR 66); code merged (PRs 71, 72); Gate 1 single runs FAIL (20 Dec). No walk-forward run | `strategy/multi_v01.py`, `docs/research/` | Raj's decision on further research | Any follow-up pre-registered as spec v1.4 first |
 | Tick recording on | Engine `data/` mount added, recorder gzips and stops on low disk (docs/deploy.md); `paper.record_ticks: true` in `config/base.yaml` (decided 13 Dec) | `deploy/docker-compose.yml`, `marketdata/live.py`, `config/base.yaml` | Deploy after a market close | Deployed (34433d7); check file size and disk after day 1 and update docs/deploy.md |
 | Backups and WAL | Daily dump timer active on the server (PR #36). Off-server copy to S3 Mumbai is live and the restore drill passed on 15 Dec; no WAL archiving (NFR-08) | `deploy/backup-offsite.sh`, `deploy/restore-test.sh`, `deploy/aws/` | Raj: bucket and instance role | AWS setup, then `restore-test.sh --from-s3` once after a close; WAL in M5 |
 | Telegram | Built (ADR-0025): engine alerts, host watchdog (engine down/hung, Kite login by 08:50, disk, backup), failure hooks, phone commands `/kill /flatten /pause /status`. Live on the server since 15 Dec | `engine/telegram_ops.py`, `deploy/notify.sh`, `deploy/watchdog.sh`, [alerts.md](alerts.md) | Done 15 Dec | `/status` test still unconfirmed |
@@ -174,7 +179,7 @@ The instance starts 08:30 IST and stops 17:00 IST (Mon to Fri), both from EventB
 See "Pending for Raj" and "Immediate next steps" in [CLAUDE.md](../CLAUDE.md). Longer view:
 
 1. Run the paper engine daily and read each day's reconciliation, events and instruments-per-minute record.
-2. VWAP pullback research is done (FAIL, 18 Dec). Since both ORB and VWAP failed, the venture's 12-week research budget (spec section 10) decides further research. Spec v1.3 (gap-and-go, previous-day breakout) is already approved; its next steps are code, then the pre-check F0, each with Raj's go. The holdout is spent once per family.
+2. Research: ORB and VWAP failed the walk-forward and all four strategies failed Gate 1 (20 Dec). The venture's 12-week research budget (spec section 10) and Raj decide whether to continue; any follow-up is pre-registered as spec v1.4 before running. The holdout is spent once per family.
 3. Deploy PR 64 after Raj's AWS steps; load compliance history; finish the M2 gate.
 4. Build the remaining M4 rows (planned FR/NFR rows, oms.md point 16).
 5. M5: WAL with a tested restore, DB login users, API, review the public dashboard port, Zerodha live confirmations unless Raj drops them.
