@@ -11,6 +11,16 @@ from algot.domain.types import Side
 from algot.strategy.base import Strategy
 from algot.strategy.multi_v01 import GapAndGoStrategy, PreviousDayBreakoutStrategy
 from algot.strategy.orb import ORB_DEFAULTS, ORB_GRID, OrbParams, OrbStrategy
+from algot.strategy.v13 import (
+    G1_DEFAULTS,
+    G1_GRID,
+    G2_DEFAULTS,
+    G2_GRID,
+    G1GapAndGoStrategy,
+    G1Params,
+    G2Params,
+    G2PreviousDayBreakoutStrategy,
+)
 from algot.strategy.vwap_pullback import (
     VWAP_DEFAULTS,
     VWAP_GRID,
@@ -32,7 +42,7 @@ class FixedParams:
         return "multi-strategy-v0.1"
 
 
-Params = OrbParams | VwapParams | FixedParams
+Params = OrbParams | VwapParams | FixedParams | G1Params | G2Params
 
 
 @dataclass(frozen=True)
@@ -42,6 +52,7 @@ class Family:
     defaults: Params
     numeric: tuple[str, ...]  # tunables moved +-20% in the robustness test (spec 9.1)
     make: Callable[[Side, Any], Strategy]
+    a10_applies: bool = True  # spec v1.3 section 10 removes the running-cost gate for G1, G2
 
     def combos(self) -> list[Params]:
         names = list(self.grid)
@@ -97,7 +108,12 @@ VWAP = Family("vwap", VWAP_GRID, VWAP_DEFAULTS, ("beta", "k_v", "m"), VwapPullba
 # Multi-strategy v0.1 (single-run Gate 1 only; no grid, so no walk-forward or holdout use).
 GAP_GO = Family("gap_go", {}, FixedParams(), (), lambda side, _p: GapAndGoStrategy(side))
 PDB = Family("pdb", {}, FixedParams(), (), lambda side, _p: PreviousDayBreakoutStrategy(side))
-FAMILIES = {f.name: f for f in (ORB, VWAP, GAP_GO, PDB)}
+# Spec v1.3 families (frozen 18 Dec 2026). A10 is removed for them (section 10).
+G1 = Family("g1", G1_GRID, G1_DEFAULTS, ("g", "k"), G1GapAndGoStrategy, a10_applies=False)
+G2 = Family(
+    "g2", G2_GRID, G2_DEFAULTS, ("k", "s"), G2PreviousDayBreakoutStrategy, a10_applies=False
+)
+FAMILIES = {f.name: f for f in (ORB, VWAP, GAP_GO, PDB, G1, G2)}
 
 
 def parse_params(family: Family, text: str) -> Params:
@@ -122,4 +138,15 @@ def parse_params(family: Family, text: str) -> Params:
     return p
 
 
-__all__ = ["FAMILIES", "GAP_GO", "ORB", "PDB", "VWAP", "Family", "Params", "parse_params"]
+__all__ = [
+    "FAMILIES",
+    "G1",
+    "G2",
+    "GAP_GO",
+    "ORB",
+    "PDB",
+    "VWAP",
+    "Family",
+    "Params",
+    "parse_params",
+]

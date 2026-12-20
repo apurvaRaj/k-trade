@@ -88,6 +88,27 @@ sizing, risk checks and new entry orders that act from the next bar.
 15. **A1 is pending** (not failed) while walk-forward trades are below 300 and the holdout
     has not run.
 
+## Spec v1.3 families G1 and G2, and the F0 pre-check
+
+Code: `strategy/v13.py` (G1 gap-and-go, G2 previous-day range breakout), registered in
+`backtest/families.py` as `g1` and `g2`; `SPEC_VERSION` is "1.3". Grids: G1 36 combinations a
+side, G2 18. Gate A10 is reported but not gated for these two families (spec v1.3 section 10);
+ORB and VWAP keep it. Run order: `algot backtest precheck --env backtest` (F0, counts only,
+`backtest/precheck.py`), then `algot backtest research --family g1|g2` for a family that
+survives F0, then the one holdout only for a side that passes the walk-forward gate.
+
+Interpretation choices (spec v1.3 is silent; please confirm or correct):
+
+1. G1 ranks all instruments that pass gap, 8% cap, RVOL_5 and "gap holds", both sides together,
+   top 20 by RVOL_5, then each side keeps its own (as ORB).
+2. G1 "no first-5 bar closes below the previous close" compares bar closes, not lows.
+3. G2 signals on the first bar in the window with close beyond the previous extreme and
+   RVOL_cum(t) >= k. A break on thin volume does not use the day; a qualifying break that then
+   fails the index, band or short-eligibility filter does.
+4. F0 uses the most permissive trigger values (G1 g=1%, k=2; G2 k=1), so counts are an upper
+   bound; projected trades are the passing signals inside the walk-forward test windows, each
+   side at its best stop type, slot limits ignored. Threshold 300 is fixed in the code.
+
 ## Commands
 
 ```

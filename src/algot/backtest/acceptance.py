@@ -51,6 +51,7 @@ class GateInputs:
     robustness: dict[str, float] | None = None  # variant label -> profit factor
     holdout: Sequence[Trade] | None = None
     vps_monthly: float | None = None
+    a10_applies: bool = True  # False under spec v1.3 section 10 (G1, G2)
     seed: int = 20261207
     resamples: int = 10_000
     # Sessions without a complete list, per compliance dataset, over every session the gate
@@ -230,7 +231,17 @@ def evaluate(inp: GateInputs) -> GateResult:
     )
     months = len(windows) * wf.plan.test_months
     monthly = s.net / months if months else 0.0
-    if inp.vps_monthly is None:
+    if not inp.a10_applies:
+        c.append(
+            Criterion(
+                "A10",
+                "Running costs",
+                Verdict.REPORT,
+                f"Rs {monthly:,.0f} a month; gate removed",
+                "removed by spec v1.3 section 10 (AWS and Kite bills outside the gates)",
+            )
+        )
+    elif inp.vps_monthly is None:
         c.append(
             Criterion(
                 "A10",

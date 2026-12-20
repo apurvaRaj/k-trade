@@ -192,7 +192,7 @@ def test_report_contents() -> None:
     assert "| A3 | Joint bootstrap | PASS" in md
     assert "Expiry day vs other days" in md
     assert "Nifty 500 benchmark" in md
-    assert data["meta"]["spec_version"] == "1.2"
+    assert data["meta"]["spec_version"] == "1.3"
     assert data["sides"]["LONG"]["enabled"] is True
     assert data["final_params"]["LONG"] == ORB.defaults.key()
     assert data["trades_sha256"] == trades_hash(gate.verified_oos)
