@@ -130,14 +130,32 @@ def test_families_registered_and_a10_removed() -> None:
 
 def test_precheck_threshold_rule() -> None:
     cells = {
-        ("g1", "long", "range_mid", "A"): Cell(10, 8, 200),
-        ("g1", "short", "range_mid", "A"): Cell(10, 8, 150),
-        ("g2", "long", "s=0.5", "A"): Cell(5, 0, 0),
-        ("g2", "short", "s=0.5", "A"): Cell(5, 0, 0),
+        ("g1", Side.LONG.value, "range_mid", "A"): Cell(10, 8, 200),
+        ("g1", Side.SHORT.value, "range_mid", "A"): Cell(10, 8, 150),
+        ("g2", Side.LONG.value, "s=0.5", "A"): Cell(5, 0, 0),
+        ("g2", Side.SHORT.value, "s=0.5", "A"): Cell(5, 0, 0),
     }
     s = summarise_precheck(cells)
     assert s["g1"]["projected_oos_trades"] == 350  # type: ignore[index]
     assert not s["g1"]["dropped"]  # type: ignore[index]
     assert s["g2"]["dropped"]  # type: ignore[index]
-    assert s["g2"]["sides"]["long"]["dropped"]  # type: ignore[index]
+    assert s["g2"]["sides"][Side.LONG.value]["dropped"]  # type: ignore[index]
     assert MIN_PROJECTED_TRADES == 300
+
+
+def test_precheck_summary_reads_keys_run_precheck_writes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Regression: F0 on 21 Dec printed 'dropped, 0 trades' because the summary looked up
+    lower-case side names while run_precheck stores Side values."""
+    from algot.backtest import precheck, walkforward
+    from algot.backtest.synthetic import SyntheticConfig, make_dataset
+
+    monkeypatch.setattr(walkforward, "TRAIN_MONTHS", 2)
+    monkeypatch.setattr(walkforward, "HOLDOUT_MONTHS", 1)
+    ds = make_dataset(SyntheticConfig(days=120, instruments=3))
+    plan = walkforward.plan_windows(ds.sessions()[0], ds.sessions()[-1])
+    cells = precheck.run_precheck(ds, plan)
+    sides = {k[1] for k in cells}
+    assert sides <= {Side.LONG.value, Side.SHORT.value}
+    # force a known pass count under the real key and check the summary sees it
+    cells[("g2", Side.LONG.value, "s=0.5", "A")] = Cell(400, 400, 400)
+    assert summarise_precheck(cells)["g2"]["sides"][Side.LONG.value]["projected_oos"] >= 400  # type: ignore[index]
