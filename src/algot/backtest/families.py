@@ -8,7 +8,7 @@ from dataclasses import dataclass, fields, replace
 from typing import Any
 
 from algot.domain.types import Side
-from algot.strategy.base import Strategy
+from algot.strategy.base import SPEC_VERSION, Strategy
 from algot.strategy.multi_v01 import GapAndGoStrategy, PreviousDayBreakoutStrategy
 from algot.strategy.orb import ORB_DEFAULTS, ORB_GRID, OrbParams, OrbStrategy
 from algot.strategy.v13 import (
@@ -21,6 +21,7 @@ from algot.strategy.v13 import (
     G2Params,
     G2PreviousDayBreakoutStrategy,
 )
+from algot.strategy.v14 import ORBT_DEFAULTS, ORBT_GRID, OrbTParams, OrbTStrategy
 from algot.strategy.vwap_pullback import (
     VWAP_DEFAULTS,
     VWAP_GRID,
@@ -42,7 +43,7 @@ class FixedParams:
         return "multi-strategy-v0.1"
 
 
-Params = OrbParams | VwapParams | FixedParams | G1Params | G2Params
+Params = OrbParams | VwapParams | FixedParams | G1Params | G2Params | OrbTParams
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,14 @@ class Family:
     numeric: tuple[str, ...]  # tunables moved +-20% in the robustness test (spec 9.1)
     make: Callable[[Side, Any], Strategy]
     a10_applies: bool = True  # spec v1.3 section 10 removes the running-cost gate for G1, G2
+    # The family whose one holdout run this family spends (spec v1.4 section 5: ORB-T is a
+    # revised ORB and uses ORB's holdout). None = its own name.
+    holdout_family: str | None = None
+    spec_version: str = SPEC_VERSION  # the spec whose rules the family follows
+
+    @property
+    def holdout_name(self) -> str:
+        return self.holdout_family or self.name
 
     def combos(self) -> list[Params]:
         names = list(self.grid)
@@ -113,7 +122,18 @@ G1 = Family("g1", G1_GRID, G1_DEFAULTS, ("g", "k"), G1GapAndGoStrategy, a10_appl
 G2 = Family(
     "g2", G2_GRID, G2_DEFAULTS, ("k", "s"), G2PreviousDayBreakoutStrategy, a10_applies=False
 )
-FAMILIES = {f.name: f for f in (ORB, VWAP, GAP_GO, PDB, G1, G2)}
+# Spec v1.4 (draft until frozen): revised ORB, spends ORB's holdout; A10 removed (v1.3 s10).
+ORB_T = Family(
+    "orb_t",
+    ORBT_GRID,
+    ORBT_DEFAULTS,
+    ("n", "k"),
+    OrbTStrategy,
+    a10_applies=False,
+    holdout_family="orb",
+    spec_version="1.4",
+)
+FAMILIES = {f.name: f for f in (ORB, VWAP, GAP_GO, PDB, G1, G2, ORB_T)}
 
 
 def parse_params(family: Family, text: str) -> Params:
@@ -144,6 +164,7 @@ __all__ = [
     "G2",
     "GAP_GO",
     "ORB",
+    "ORB_T",
     "PDB",
     "VWAP",
     "Family",

@@ -57,6 +57,22 @@ class DailyBar:
 
 
 @dataclass(frozen=True, slots=True)
+class ExitPlan:
+    """Extra exits on closed bars (spec v1.4 section 4). R is the proposal's risk per share.
+
+    ``fail_bars`` and ``fail_r``: quick-failure exit. If no bar close within ``fail_bars``
+    bars of the entry fill has reached ref + fail_r x R in the trade's favour, leave on the
+    next bar. ``trail_start_r`` and ``trail_r``: once a close has reached ref + trail_start_r
+    x R, leave on the next bar when a close is trail_r x R or more behind the best close.
+    """
+
+    fail_bars: int | None = None
+    fail_r: float = 0.0
+    trail_start_r: float | None = None
+    trail_r: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
 class EntryProposal:
     """What a strategy asks for. It never carries money or quantity: risk sizes it."""
 
@@ -72,10 +88,11 @@ class EntryProposal:
     time_exit: time  # time exit: the bar closing at this time triggers it
     priority: float  # higher first (RVOL)
     features: dict[str, Any] = field(default_factory=dict)
+    exit_plan: ExitPlan | None = None  # spec v1.4 families only; None = v1.2/v1.3 exits
 
     @property
     def risk_per_share(self) -> float:
         return abs(self.ref_price - self.stop_trigger)
 
 
-__all__ = ["Bar", "DailyBar", "EntryProposal", "Label", "Side"]
+__all__ = ["Bar", "DailyBar", "EntryProposal", "ExitPlan", "Label", "Side"]

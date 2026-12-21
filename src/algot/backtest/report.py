@@ -28,7 +28,6 @@ from algot.backtest.metrics import (
 from algot.backtest.runner import Trade
 from algot.backtest.walkforward import WalkForward
 from algot.risk.costs import CHARGE_MODEL_VERSION
-from algot.strategy.base import SPEC_VERSION
 
 TRADE_FIELDS = (
     "family",
@@ -165,7 +164,7 @@ def build_report(inp: ReportInputs) -> tuple[str, dict[str, Any]]:
     data: dict[str, Any] = {
         "meta": {
             **inp.run_meta,
-            "spec_version": SPEC_VERSION,
+            "spec_version": wf.family.spec_version,
             "charge_model": CHARGE_MODEL_VERSION,
             "family": wf.family.name,
             "status": gate.status,
@@ -213,7 +212,7 @@ def build_report(inp: ReportInputs) -> tuple[str, dict[str, Any]]:
     meta = data["meta"]
     md.append(f"# M3 research report: {wf.family.name.upper()}  ({gate.status})\n")
     md.append(
-        f"Spec v{SPEC_VERSION} · charge model `{CHARGE_MODEL_VERSION}` · data hash "
+        f"Spec v{wf.family.spec_version} · charge model `{CHARGE_MODEL_VERSION}` · data hash "
         f"`{meta.get('data_hash', '')[:16]}` · config `{meta.get('config_hash', '')[:16]}` · "
         f"git `{meta.get('git_sha', '')[:10]}` · dataset `{meta.get('dataset', '')}` · "
         f"searches {wf.searches}\n"

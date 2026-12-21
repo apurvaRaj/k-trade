@@ -306,7 +306,7 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             "kind": "run",
             "compliance": spec.compliance.value,
             "params": params.key(),
-            "spec_version": SPEC_VERSION,
+            "spec_version": family.spec_version,
             "charge_model": CHARGE_MODEL_VERSION,
             "scenario": args.scenario,
             "period": f"{start}..{end}",
@@ -352,7 +352,7 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
             ds = _dataset(args, settings, first, d_end)
         notes = {
             "kind": "research",
-            "spec_version": SPEC_VERSION,
+            "spec_version": family.spec_version,
             "charge_model": CHARGE_MODEL_VERSION,
             "d_end": d_end,
             "data_start": first,
@@ -413,12 +413,14 @@ def run(args: argparse.Namespace, settings: Settings) -> int:
         )
     notes = {
         "kind": "holdout",
-        "spec_version": SPEC_VERSION,
+        "family": family.name,
+        "holdout_family": family.holdout_name,
+        "spec_version": family.spec_version,
         "research_run": report["meta"].get("run_id"),
         "params": {s.value: p.key() for s, p in frozen.items()},
     }
     try:
-        rec.start(family.name, ds.data_hash(), True, notes)
+        rec.start(family.holdout_name, ds.data_hash(), True, notes)
     except HoldoutError as exc:
         raise ConfigError(str(exc)) from exc
     trades = run_holdout(ds, family, frozen, plan)

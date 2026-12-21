@@ -142,6 +142,10 @@ class OrbStrategy:
             if len(bars) != n or any(not usable(b) for b in bars) or bar_index(bars[0].ts) != 0:
                 self._skip(token, "or_incomplete")
                 continue
+            pre = self._pre_rank_skip(inst)
+            if pre is not None:
+                self._skip(token, pre)
+                continue
             if inst.rvol_baseline is None:
                 self._skip(token, "no_rvol")
                 continue
@@ -179,6 +183,13 @@ class OrbStrategy:
             else:
                 self.why[token] = "other_direction"
         self._or_bars = {}
+
+    def _pre_rank_skip(self, inst: InstrumentDay) -> str | None:
+        """Hook for later spec versions: a reason to drop an instrument before ranking.
+
+        ORB (v1.2) drops nothing here.
+        """
+        return None
 
     def _skip(self, token: int, reason: str) -> None:
         self.skips[reason] += 1

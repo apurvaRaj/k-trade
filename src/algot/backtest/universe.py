@@ -17,7 +17,8 @@ from enum import StrEnum
 from algot.backtest.dataset import Dataset, DayEvidence
 from algot.backtest.session import session_bars
 from algot.domain.types import Bar, DailyBar, Label
-from algot.risk.costs import Bucket, bucket_for
+from algot.risk.costs import Bucket, bucket_for, round_trip_estimate_pct
+from algot.risk.sizing import COST_FLOOR_MULT, SizingLimits
 from algot.strategy.base import (
     RVOL_LOOKBACK,
     RVOL_MIN_SESSIONS,
@@ -34,6 +35,8 @@ ATR_PERIOD = 14
 RVOL_SESSION_MIN_BARS = 0.95  # share of minutes present for a session to count
 VOL20_LOOKBACK = 20  # multi-strategy v0.1 section 9: 20-day average volume
 VOL20_MIN_SESSIONS = 17  # interpretation: same 85% completeness share as the 14-day rule
+SMA_SESSIONS = 50  # spec v1.4 section 3.2: daily-trend average
+SMA_SLOPE_LAG = 10  # spec v1.4 section 3.2: the same average 10 sessions earlier
 DYNAMIC_BAND = 0.10  # "No Band" (dynamic range) stocks: initial +-10% of the previous close
 
 
@@ -100,6 +103,21 @@ def wilder_atr(daily: Sequence[DailyBar], period: int = ATR_PERIOD) -> float | N
     for tr in trs[period:]:
         atr = (atr * (period - 1) + tr) / period
     return atr
+
+
+def trend_averages(daily: Sequence[DailyBar]) -> tuple[float | None, float | None]:
+    """50-session average of daily closes and the same average 10 sessions earlier.
+
+    Spec v1.4 section 3.2. ``daily`` holds sessions before the trading day, oldest first.
+    Too little history gives (None, None): the trend rule then fails closed.
+    """
+    need = SMA_SESSIONS + SMA_SLOPE_LAG
+    if len(daily) < need:
+        return None, None
+    closes = [b.close for b in daily[-need:]]
+    now = sum(closes[SMA_SLOPE_LAG:]) / SMA_SESSIONS
+    before = sum(closes[:SMA_SESSIONS]) / SMA_SESSIONS
+    return now, before
 
 
 def cumulative_volume(bars: Sequence[Bar], n_bars: int = SESSION_BARS) -> list[int] | None:
@@ -290,6 +308,10 @@ class UniverseBuilder:
                 continue
             band_low, band_high = band_levels(ev, prev_close)
             m = meta[token]
+            sma50, sma50_lag10 = trend_averages(daily)
+            cost_floor_pct = COST_FLOOR_MULT * round_trip_estimate_pct(
+                bucket, prev_close, m.tick_paise / 100, SizingLimits().notional_cap
+            )
             ctx = InstrumentDay(
                 token=token,
                 symbol=m.symbol,
@@ -306,6 +328,9 @@ class UniverseBuilder:
                 band_high=band_high,
                 band_fixed=ev.band_kind == "FIXED",
                 short_eligible=True,  # proxy: F&O-eligible => MIS short-eligible (estimated)
+                sma50=sma50,
+                sma50_lag10=sma50_lag10,
+                cost_floor_pct=cost_floor_pct,
             )
             uni.members[token] = Member(
                 ctx=ctx,
@@ -328,5 +353,6 @@ __all__ = [
     "UniverseKind",
     "band_levels",
     "cumulative_volume",
+    "trend_averages",
     "wilder_atr",
 ]

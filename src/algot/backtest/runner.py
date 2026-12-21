@@ -47,6 +47,8 @@ class ExitReason(StrEnum):
     STOP = "stop"
     STOP_GAP = "stop_gap"
     TARGET = "target"
+    FAIL = "fail"  # spec v1.4 quick-failure exit
+    TRAIL = "trail"  # spec v1.4 trailing exit
     TIME = "time"
     FLATTEN = "flatten"
     AUTO_SQUARE_OFF = "auto_square_off"
@@ -159,6 +161,8 @@ class _Pos:
     extra_charges: float = 0.0
     entry_charges_booked: float = 0.0
     closed: bool = False
+    entry_idx: int | None = None  # bar index of the first entry fill (spec v1.4 exits)
+    best_close: float | None = None  # most favourable close since entry (spec v1.4 exits)
 
 
 def _labels(member: Member) -> str:
@@ -387,6 +391,7 @@ class DayRunner:
         pos.open_qty += fill.qty
         if pos.entry_ts is None:
             pos.entry_ts = bar.ts
+            pos.entry_idx = bar_index(bar.ts)
         if e.filled == fill.qty:  # first fill: the protective stop is placed
             self.risk.orders_placed += 1
 
@@ -524,6 +529,8 @@ class DayRunner:
                 hit = bar.close >= p.target if p.side is Side.LONG else bar.close <= p.target
                 if hit:
                     reason = ExitReason.TARGET
+            if reason is None and p.exit_plan is not None and bar is not None:
+                reason = _plan_exit(pos, idx, bar)
             if reason is not None:
                 pos.reason = reason
                 pos.pending_exit_from = idx + 1
@@ -565,6 +572,34 @@ class DayRunner:
             else:
                 pos.reason = ExitReason.UNCLOSED
             self._on_exit_fill(pos, Fill(pos.open_qty, price), bar)
+
+
+def _plan_exit(pos: _Pos, idx: int, bar: Bar) -> ExitReason | None:
+    """Spec v1.4 exits on a closed bar; the order goes out on the next bar (marketable)."""
+    p = pos.entry.proposal
+    plan = p.exit_plan
+    if plan is None or pos.entry_idx is None or idx < pos.entry_idx:
+        return None
+    sign = p.side.sign
+    r = p.risk_per_share
+    if r <= 0:
+        return None
+    if pos.best_close is None or sign * (bar.close - pos.best_close) > 0:
+        pos.best_close = bar.close
+    best_r = sign * (pos.best_close - p.ref_price) / r
+    failed = (
+        plan.fail_bars is not None
+        and idx - pos.entry_idx >= plan.fail_bars
+        and best_r < plan.fail_r
+    )
+    if failed:
+        return ExitReason.FAIL
+    trailed = (
+        plan.trail_start_r is not None
+        and best_r >= plan.trail_start_r
+        and sign * (pos.best_close - bar.close) >= plan.trail_r * r
+    )
+    return ExitReason.TRAIL if trailed else None
 
 
 def _bar_ts(day: date, idx: int) -> datetime:
