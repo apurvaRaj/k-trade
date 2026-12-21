@@ -20,7 +20,7 @@ from typing import Literal
 
 from algot.domain.types import Bar, EntryProposal, ExitPlan, Side
 from algot.risk.sizing import WIDTH_CAP_ATR
-from algot.strategy.base import InstrumentDay
+from algot.strategy.base import InstrumentDay, usable
 from algot.strategy.orb import OrbParams, OrbStrategy, StopType, _Range
 
 FAMILY = "orb_t"
@@ -65,7 +65,9 @@ class OrbTParams:
 
 ORBT_GRID: dict[str, tuple[object, ...]] = {
     "n": (5, 15, 30),
-    "k": (1.5, 2.0, 3.0),
+    # k fixed at v1.2's default (spec v1.4 s3.6, decided before any ORB-T count); A6 still
+    # moves it to 1.6 and 2.4.
+    "k": (2.0,),
     "stop": ("or_opposite", "or_mid", "atr"),
     "exit": ("time", "fail", "trail"),
 }
@@ -115,7 +117,12 @@ class OrbTStrategy(OrbStrategy):
         if not trend:
             self._skip(token, "trend")
             return None
-        if self._index_open is None or index_bar is None or self._index_open <= 0:
+        if (
+            self._index_open is None
+            or index_bar is None
+            or not usable(index_bar)
+            or self._index_open <= 0
+        ):
             self._skip(token, "index_missing")
             return None
         stock_move = bar.close / rng.open - 1

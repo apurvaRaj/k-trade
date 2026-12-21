@@ -112,7 +112,7 @@ Interpretation choices (spec v1.3 is silent; **all four confirmed by Raj on 21 D
 ## Spec v1.4 family ORB-T (draft, not frozen)
 
 Code: `strategy/v14.py` (`OrbTStrategy`), registered as `orb_t` in `backtest/families.py`
-(spec version "1.4", 81 combinations a side, A10 reported only, holdout spent under family
+(spec version "1.4", 27 combinations a side with k fixed at 2.0, A10 reported only, holdout spent under family
 `orb`). It reuses ORB through a `_pre_rank_skip` hook in `strategy/orb.py`, which ORB leaves
 empty, so ORB's behaviour and golden hashes do not change. New pieces:
 
@@ -124,8 +124,10 @@ empty, so ORB's behaviour and golden hashes do not change. New pieces:
 - The engine and OMS ignore `exit_plan` today. Adding it to the runtime is required before any
   paper use (spec v1.4 section 7).
 
-No research run until Raj freezes the spec. Then:
-`algot backtest research --env backtest --family orb_t`.
+No research run until Raj freezes the spec. Then, in order: the counts-only F0-T
+(`algot backtest precheck --env backtest --families orb_t`, which adds plain ORB as the
+calibration reference and judges the ORB-calibrated projection against 300), and only if it
+passes, `algot backtest research --env backtest --family orb_t`.
 
 ## Commands
 

@@ -14,12 +14,13 @@ Pre-registered choices (fixed in this file before any count was read):
   dropped. A side with no passing instrument-day in any bucket is dropped.
 
 F0-T (spec v1.4 section 6, ORB-T): same counting, with ORB-T's own filters (daily trend,
-relative strength, cost-floor pre-filter) applied by the strategy. Permissive values are
-k = 1.5 and every n and stop type, each reported as its own row (best per side counts). Because
-A1 counts holdout trades too, ``holdout_scale`` scales the walk-forward count by
+relative strength, cost-floor pre-filter) applied by the strategy, at the frozen grid's
+k = 2.0 and every n and stop type, each its own row (best per side counts). Because A1 counts
+holdout trades too, ``holdout_scale`` scales the walk-forward count by
 (test-window days + holdout days) / test-window days. Holdout sessions are never read.
-Plain ORB (``orb``) is counted the same way as a reference only: it calibrates how far the
-upper bound sits above ORB's real 236 walk-forward trades.
+Plain ORB (``orb``) is counted the same way as a reference only. ``ORB_ACTUAL_WF_TRADES`` (236,
+run 2bbde754) divided by plain ORB's count gives the realisation ratio; the ORB-T projection
+times that ratio is the figure judged against 300 (spec v1.4 s4A).
 """
 
 from __future__ import annotations
@@ -47,6 +48,7 @@ from algot.strategy.v13 import (
 from algot.strategy.v14 import OrbTParams, OrbTStrategy
 
 MIN_PROJECTED_TRADES = 300
+ORB_ACTUAL_WF_TRADES = 236  # completed OOS trades, both sides, ORB run 2bbde754 (16 Dec 2026)
 BUCKETS = ("A", "B", "C")
 
 # family -> stop label -> factory(side). Permissive trigger values, one entry per stop choice.
@@ -61,7 +63,7 @@ CONFIGS: dict[str, dict[str, Callable[[Side], Strategy]]] = {
     },
     "orb_t": {
         f"n={n},{stop}": (
-            lambda side, n=n, stop=stop: OrbTStrategy(side, OrbTParams(n=n, k=1.5, stop=stop))  # type: ignore[misc]
+            lambda side, n=n, stop=stop: OrbTStrategy(side, OrbTParams(n=n, k=2.0, stop=stop))  # type: ignore[misc]
         )
         for n in (5, 15, 30)
         for stop in ("or_opposite", "or_mid", "atr")
@@ -69,7 +71,7 @@ CONFIGS: dict[str, dict[str, Callable[[Side], Strategy]]] = {
     "orb": {
         f"n={n},{stop}": (
             lambda side, n=n, stop=stop: OrbStrategy(  # type: ignore[misc]
-                side, OrbParams(n=n, k=1.5, stop=stop, target="none")
+                side, OrbParams(n=n, k=2.0, stop=stop, target="none")
             )
         )
         for n in (5, 15, 30)
@@ -177,6 +179,16 @@ def summarise_precheck(
             "reference_only": fam in REFERENCE_FAMILIES,
             "dropped": projected < MIN_PROJECTED_TRADES,
         }
+    ref = out.get("orb")
+    if isinstance(ref, dict) and "orb_t" in out:
+        ref_count = int(ref["walk_forward_count"])
+        ratio = min(1.0, ORB_ACTUAL_WF_TRADES / ref_count) if ref_count else 0.0
+        info: Any = out["orb_t"]
+        calibrated = round(int(info["walk_forward_count"]) * ratio * float(info["scale"]))
+        info["realisation_ratio"] = round(ratio, 4)
+        info["calibrated_projection"] = calibrated
+        info["raw_projection"] = info["projected_oos_trades"]
+        info["dropped"] = calibrated < MIN_PROJECTED_TRADES
     return out
 
 
@@ -220,6 +232,13 @@ def precheck_markdown(
             f"- **{fam}**: projected {d['projected_oos_trades']} OOS trades{scaled} "
             f"vs {MIN_PROJECTED_TRADES}: {verdict}"
         )
+        if "calibrated_projection" in d:
+            lines.append(
+                f"  - ORB-calibrated: {d['calibrated_projection']} (raw {d['raw_projection']} "
+                f"x realisation ratio {d['realisation_ratio']} = {ORB_ACTUAL_WF_TRADES} real ORB "
+                f"trades / plain ORB's count). Judged on this figure. A1 needs "
+                f"{MIN_PROJECTED_TRADES} real completed trades."
+            )
         for side, s in d["sides"].items():
             note = (
                 "side dropped, no instrument-day passes"
@@ -234,6 +253,7 @@ __all__ = [
     "BUCKETS",
     "CONFIGS",
     "MIN_PROJECTED_TRADES",
+    "ORB_ACTUAL_WF_TRADES",
     "REFERENCE_FAMILIES",
     "SCALED_FAMILIES",
     "Cell",

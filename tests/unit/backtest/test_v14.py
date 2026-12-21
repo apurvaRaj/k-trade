@@ -161,18 +161,29 @@ def test_short_trailing_exit() -> None:
 
 def test_family_grid_holdout_and_params() -> None:
     assert FAMILIES["orb_t"] is ORB_T
-    assert len(ORB_T.combos()) == 81
+    assert len(ORB_T.combos()) == 27  # k fixed at 2.0 (spec v1.4 s3.6)
     assert ORB_T.holdout_name == "orb"
     assert ORB.holdout_name == "orb"
     assert ORB_T.a10_applies is False
-    p = parse_params(ORB_T, "n=30,k=1.5,stop=or_opposite,exit=trail")
-    assert p == OrbTParams(n=30, k=1.5, stop="or_opposite", exit="trail")
-    assert ORB_T.neighbours(OrbTParams()) == [
-        OrbTParams(n=5),
-        OrbTParams(n=30),
-        OrbTParams(k=1.5),
-        OrbTParams(k=3.0),
-    ]
+    p = parse_params(ORB_T, "n=30,k=2,stop=or_opposite,exit=trail")
+    assert p == OrbTParams(n=30, k=2.0, stop="or_opposite", exit="trail")
+    assert ORB_T.neighbours(OrbTParams()) == [OrbTParams(n=5), OrbTParams(n=30)]
+    # A6 still moves k 20% either way although k is fixed in the grid
+    tags = {t for t, _ in ORB_T.robustness_variants(OrbTParams())}
+    variants = dict(ORB_T.robustness_variants(OrbTParams()))
+    assert len(tags) == 4
+    assert {v.k for v in variants.values()} >= {1.6, 2.4}
+
+
+def test_fail_exit_boundary_on_the_30th_bar() -> None:
+    """Reaching +0.5R on the close of the 30th bar after the fill counts: no quick-failure."""
+    plan = ExitPlan(fail_bars=FAIL_BARS, fail_r=0.5)
+    bars = flat_day(1000.0)
+    bars[31 + FAIL_BARS] = bar(31 + FAIL_BARS, 1000.0, 1005.5, 1000.0, 1005.0)
+    for i in range(32 + FAIL_BARS, len(bars)):
+        bars[i] = bar(i, 1002.0)
+    r = run_day({1: bars}, {30: [replace(prop(), exit_plan=plan)]})
+    assert r.trades[0].exit_reason is ExitReason.TIME
 
 
 def test_f0t_holdout_scale_and_reference() -> None:
@@ -195,6 +206,13 @@ def test_f0t_holdout_scale_and_reference() -> None:
     s = summarise_precheck(cells, {"orb_t": 1.375, "orb": 1.375})
     assert s["orb_t"]["walk_forward_count"] == 220  # type: ignore[index]
     assert s["orb_t"]["projected_oos_trades"] == 302  # type: ignore[index]
+    # plain ORB counted 1 (< 236 real), so the ratio caps at 1 and the verdict stands
+    assert s["orb_t"]["realisation_ratio"] == 1.0  # type: ignore[index]
     assert not s["orb_t"]["dropped"]  # type: ignore[index]
+    cells[("orb", Side.LONG.value, "n=5,atr", "A")] = Cell(800, 600, 472)
+    s2 = summarise_precheck(cells, {"orb_t": 1.375, "orb": 1.375})
+    assert s2["orb_t"]["realisation_ratio"] == 0.5  # type: ignore[index]
+    assert s2["orb_t"]["calibrated_projection"] == 151  # type: ignore[index]
+    assert s2["orb_t"]["dropped"]  # type: ignore[index]
     assert s["orb"]["reference_only"]  # type: ignore[index]
     assert not s["orb_t"]["reference_only"]  # type: ignore[index]
