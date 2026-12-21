@@ -160,3 +160,18 @@ def test_precheck_synthetic(
     assert "F0 cost-rule pre-check" in md
     assert "300" in md
     assert "net" not in md.lower().replace("network", "")  # counts only, no P&L
+
+
+def test_precheck_orb_t_synthetic(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """F0-T runs ORB-T with plain ORB as a reference; unknown families are refused."""
+    monkeypatch.setattr(walkforward, "TRAIN_MONTHS", 2)
+    monkeypatch.setattr(walkforward, "HOLDOUT_MONTHS", 1)
+    base = [
+        "backtest", "precheck", "--env", "backtest", "--synthetic",
+        "--synthetic-days", "120", "--synthetic-instruments", "3",
+        "--no-record", "--out", str(tmp_path),
+    ]  # fmt: skip
+    assert main([*base, "--families", "orb_t"]) == 0
+    out = json.loads((next(tmp_path.iterdir()) / "precheck.json").read_text())
+    assert set(out["summary"]) <= {"orb_t", "orb"}
+    assert main([*base, "--families", "nope"]) == ExitCode.CONFIG_ERROR

@@ -71,9 +71,14 @@ def add_parser(sub: Any, common: Common) -> None:
     res.add_argument("--completeness", type=Path, help="M2 completeness report (Markdown)")
 
     pre = bsub.add_parser(
-        "precheck", help="F0: counts-only cost-rule feasibility for G1 and G2 (spec v1.3 s6)"
+        "precheck", help="F0: counts-only cost-rule feasibility (spec v1.3 s6, v1.4 s6)"
     )
     common(pre)
+    pre.add_argument(
+        "--families",
+        default="g1,g2",
+        help="comma-separated: g1, g2, orb_t (orb is added with orb_t as a reference)",
+    )
     pre.add_argument("--synthetic", action="store_true", help="use the generated test market")
     pre.add_argument("--synthetic-days", type=int, default=760)
     pre.add_argument("--synthetic-instruments", type=int, default=8)
@@ -242,7 +247,21 @@ def _latest_session(engine: Any) -> date:
 
 def precheck(args: argparse.Namespace, settings: Settings) -> int:
     """F0 (spec v1.3 section 6): counts only, pre-holdout sessions only, no P&L."""
-    from algot.backtest.precheck import precheck_markdown, run_precheck, summarise_precheck
+    from algot.backtest.precheck import (
+        CONFIGS,
+        SCALED_FAMILIES,
+        holdout_scale,
+        precheck_markdown,
+        run_precheck,
+        summarise_precheck,
+    )
+
+    fams = tuple(f.strip() for f in args.families.split(",") if f.strip())
+    if "orb_t" in fams and "orb" not in fams:
+        fams = (*fams, "orb")
+    unknown = [f for f in fams if f not in CONFIGS]
+    if unknown:
+        raise ConfigError(f"precheck: unknown families {unknown}")
 
     rc = settings.config.research
     first = args.data_start or rc.data_start
@@ -257,10 +276,12 @@ def precheck(args: argparse.Namespace, settings: Settings) -> int:
         ds = _dataset(args, settings, first, d_end)
     plan = plan_windows(first, d_end)
     rec = _Recorder(args, settings)
-    notes = {"kind": "precheck_f0", "spec_version": SPEC_VERSION, "d_end": d_end}
+    spec = "1.4" if "orb_t" in fams else SPEC_VERSION
+    notes = {"kind": "precheck_f0", "spec_version": spec, "d_end": d_end, "families": fams}
     git = rec.start("f0", ds.data_hash(), False, notes)
-    cells = run_precheck(ds, plan)
-    summary = summarise_precheck(cells)
+    cells = run_precheck(ds, plan, fams)
+    factor = holdout_scale(plan)
+    summary = summarise_precheck(cells, {f: factor for f in fams if f in SCALED_FAMILIES})
     meta = {"data_hash": ds.data_hash(), "git_sha": git}
     out = _out_dir(args, settings, rec.run_id or "precheck")
     md = precheck_markdown(cells, summary, plan, meta)

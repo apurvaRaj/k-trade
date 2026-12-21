@@ -173,3 +173,28 @@ def test_family_grid_holdout_and_params() -> None:
         OrbTParams(k=1.5),
         OrbTParams(k=3.0),
     ]
+
+
+def test_f0t_holdout_scale_and_reference() -> None:
+    """F0-T: the walk-forward count is scaled for the holdout; plain ORB is never judged."""
+    from datetime import date
+
+    from algot.backtest.precheck import CONFIGS, Cell, holdout_scale, summarise_precheck
+    from algot.backtest.walkforward import plan_windows
+
+    plan = plan_windows(date(2024, 2, 12), date(2026, 12, 11))
+    f = holdout_scale(plan)
+    assert 1.3 < f < 1.45  # 16 months of tests plus a 6-month holdout
+    assert len(CONFIGS["orb_t"]) == 9
+    assert isinstance(CONFIGS["orb_t"]["n=5,atr"](Side.LONG), OrbTStrategy)
+    cells = {
+        ("orb_t", "long", "n=5,atr", "A"): Cell(50, 40, 120),
+        ("orb_t", "short", "n=5,atr", "A"): Cell(50, 40, 100),
+        ("orb", "long", "n=5,atr", "A"): Cell(10, 5, 1),
+    }
+    s = summarise_precheck(cells, {"orb_t": 1.375, "orb": 1.375})
+    assert s["orb_t"]["walk_forward_count"] == 220  # type: ignore[index]
+    assert s["orb_t"]["projected_oos_trades"] == 302  # type: ignore[index]
+    assert not s["orb_t"]["dropped"]  # type: ignore[index]
+    assert s["orb"]["reference_only"]  # type: ignore[index]
+    assert not s["orb_t"]["reference_only"]  # type: ignore[index]

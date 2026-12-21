@@ -1,4 +1,4 @@
-"""F0, the counts-only cost-rule feasibility pre-check (M0 spec v1.3, section 6).
+"""F0, the counts-only cost-rule feasibility pre-check (M0 spec v1.3 section 6; v1.4 F0-T).
 
 For each new family (G1, G2), side, stop type and liquidity bucket it counts the
 instrument-days where the entry trigger fires and R passes the cost floor and the width cap.
@@ -12,6 +12,14 @@ Pre-registered choices (fixed in this file before any count was read):
   caps and unfilled entries are ignored, which again makes it an upper bound.
 - Threshold: ``MIN_PROJECTED_TRADES`` = 300 (spec v1.3 section 6). Below it the family is
   dropped. A side with no passing instrument-day in any bucket is dropped.
+
+F0-T (spec v1.4 section 6, ORB-T): same counting, with ORB-T's own filters (daily trend,
+relative strength, cost-floor pre-filter) applied by the strategy. Permissive values are
+k = 1.5 and every n and stop type, each reported as its own row (best per side counts). Because
+A1 counts holdout trades too, ``holdout_scale`` scales the walk-forward count by
+(test-window days + holdout days) / test-window days. Holdout sessions are never read.
+Plain ORB (``orb``) is counted the same way as a reference only: it calibrates how far the
+upper bound sits above ORB's real 236 walk-forward trades.
 """
 
 from __future__ import annotations
@@ -29,12 +37,14 @@ from algot.domain.types import Side
 from algot.risk.costs import BASE, CostModel
 from algot.risk.sizing import SizingLimits, size_entry
 from algot.strategy.base import SESSION_BARS, Strategy
+from algot.strategy.orb import OrbParams, OrbStrategy
 from algot.strategy.v13 import (
     G1GapAndGoStrategy,
     G1Params,
     G2Params,
     G2PreviousDayBreakoutStrategy,
 )
+from algot.strategy.v14 import OrbTParams, OrbTStrategy
 
 MIN_PROJECTED_TRADES = 300
 BUCKETS = ("A", "B", "C")
@@ -49,7 +59,33 @@ CONFIGS: dict[str, dict[str, Callable[[Side], Strategy]]] = {
         f"s={s:g}": (lambda side, s=s: G2PreviousDayBreakoutStrategy(side, G2Params(k=1.0, s=s)))  # type: ignore[misc]
         for s in (0.25, 0.35, 0.5)
     },
+    "orb_t": {
+        f"n={n},{stop}": (
+            lambda side, n=n, stop=stop: OrbTStrategy(side, OrbTParams(n=n, k=1.5, stop=stop))  # type: ignore[misc]
+        )
+        for n in (5, 15, 30)
+        for stop in ("or_opposite", "or_mid", "atr")
+    },
+    "orb": {
+        f"n={n},{stop}": (
+            lambda side, n=n, stop=stop: OrbStrategy(  # type: ignore[misc]
+                side, OrbParams(n=n, k=1.5, stop=stop, target="none")
+            )
+        )
+        for n in (5, 15, 30)
+        for stop in ("or_opposite", "or_mid", "atr")
+    },
 }
+# Families judged by spec v1.4's F0-T rule; ``orb`` is reported, never judged.
+SCALED_FAMILIES = ("orb_t", "orb")
+REFERENCE_FAMILIES = ("orb",)
+
+
+def holdout_scale(plan: Plan) -> float:
+    """(test-window days + holdout days) / test-window days, from calendar dates only."""
+    oos = sum((w.test_end - w.test_start).days + 1 for w in plan.windows)
+    hold = (plan.d_end - plan.holdout_start).days + 1
+    return (oos + hold) / oos if oos else 1.0
 
 
 @dataclass
@@ -107,8 +143,11 @@ def run_precheck(
     return dict(cells)
 
 
-def summarise_precheck(cells: dict[Key, Cell]) -> dict[str, object]:
-    """Per-family verdict by the pre-registered rule."""
+def summarise_precheck(
+    cells: dict[Key, Cell], scale: Mapping[str, float] | None = None
+) -> dict[str, object]:
+    """Per-family verdict by the pre-registered rule; ``scale`` maps family -> factor."""
+    scale = scale or {}
     out: dict[str, object] = {}
     for fam in sorted({k[0] for k in cells}):
         sides: dict[str, dict[str, object]] = {}
@@ -127,11 +166,16 @@ def summarise_precheck(cells: dict[Key, Cell]) -> dict[str, object]:
                 "projected_oos": best[1] if any_pass else 0,
             }
             total += int(sides[side]["projected_oos"])  # type: ignore[call-overload]
+        factor = scale.get(fam, 1.0)
+        projected = round(total * factor)
         out[fam] = {
             "sides": sides,
-            "projected_oos_trades": total,
+            "projected_oos_trades": projected,
+            "walk_forward_count": total,
+            "scale": round(factor, 4),
             "threshold": MIN_PROJECTED_TRADES,
-            "dropped": total < MIN_PROJECTED_TRADES,
+            "reference_only": fam in REFERENCE_FAMILIES,
+            "dropped": projected < MIN_PROJECTED_TRADES,
         }
     return out
 
@@ -140,7 +184,7 @@ def precheck_markdown(
     cells: dict[Key, Cell], summary: dict[str, object], plan: Plan, meta: Mapping[str, object]
 ) -> str:
     lines = [
-        "# F0 cost-rule pre-check (spec v1.3 section 6)",
+        "# F0 cost-rule pre-check (spec v1.3 section 6; ORB-T: spec v1.4 section 6)",
         "",
         f"Threshold written before the count: **{MIN_PROJECTED_TRADES}** projected trades "
         "inside the walk-forward test windows (both sides, each side's best stop type). "
@@ -165,8 +209,15 @@ def precheck_markdown(
     for fam, info in summary.items():
         d: Any = info
         verdict = "DROPPED (cannot reach A1)" if d["dropped"] else "goes to walk-forward"
+        if d.get("reference_only"):
+            verdict = "reference only, not judged"
+        scaled = (
+            f" ({d['walk_forward_count']} in test windows x {d['scale']} for the holdout)"
+            if d.get("scale", 1.0) != 1.0
+            else ""
+        )
         lines.append(
-            f"- **{fam}**: projected {d['projected_oos_trades']} OOS trades "
+            f"- **{fam}**: projected {d['projected_oos_trades']} OOS trades{scaled} "
             f"vs {MIN_PROJECTED_TRADES}: {verdict}"
         )
         for side, s in d["sides"].items():
@@ -183,7 +234,10 @@ __all__ = [
     "BUCKETS",
     "CONFIGS",
     "MIN_PROJECTED_TRADES",
+    "REFERENCE_FAMILIES",
+    "SCALED_FAMILIES",
     "Cell",
+    "holdout_scale",
     "precheck_markdown",
     "run_precheck",
     "summarise_precheck",

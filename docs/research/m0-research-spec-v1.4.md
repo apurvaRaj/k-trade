@@ -77,6 +77,16 @@ R = |entry reference − initial stop| (v1.2 s2). Exits on closes are marketable
 5. **Costs and gates unchanged.** Same cost model, stress scenario, cost floor, bootstrap and thresholds as v1.2 and v1.3. No family-specific relaxation.
 6. **One family, both sides judged separately**; keeping the better of several families is not allowed (v1.3 s7).
 
+## 4A. F0-T counts-only pre-check (new, runs before the freeze)
+
+Our evidence says trade count is the first risk: plain ORB made 236 walk-forward OOS trades, and each ORB-T filter removes trades. So, as v1.3 s6 did for G1 and G2, a counts-only check runs first. It simulates no fill and computes no P&L, so it spends no test and reads no holdout session.
+
+- Command: `algot backtest precheck --env backtest --families orb_t`.
+- Counting: every instrument-day where ORB-T (all its filters on) proposes an entry that passes the cost floor and width cap, in the walk-forward test windows. Permissive values: k = 1.5, each n (5, 15, 30) and each stop type as its own row; each side's best row counts. Slot limits, daily caps and unfilled entries are ignored, so the figure is an upper bound.
+- Holdout allowance: A1 counts holdout trades, so the walk-forward count is multiplied by (test-window days + holdout days) / test-window days, from calendar dates (about 1.37). Holdout data is not read.
+- Reference: plain ORB is counted the same way and reported, never judged, to show how far the upper bound sits above ORB's real 236 trades.
+- **Rule written before the count:** scaled projection below **300** means ORB-T is dropped, the spec is not frozen and ORB's holdout stays unspent. At or above 300, the owner decides on the freeze with the counts in hand.
+
 ## 5. Holdout (new)
 
 ORB-T spends **ORB's single holdout run** (12 Jun to 11 Dec 2026). The holdout record is written under family `orb`, so neither ORB nor ORB-T can run it again. It runs only if ORB-T passes A1 to A4 and A6 to A9 on walk-forward data first. The report states how many families have now used these holdout months (G1 and G2 may also use them).
@@ -96,3 +106,4 @@ v1.2 s10 A1 to A9, unchanged: A1 at least 300 OOS trades (walk-forward plus hold
 2. ORB-T spends ORB's one holdout.
 3. Frozen exit values: quick-failure at 30 bars and +0.5R; trailing start +1R, distance 1R.
 4. A10 reported but not a gate, as v1.3 s10.
+5. Grid size (added 21 Dec after review): 162 combinations on an expected 100 to 200 trades invites overfitting. If F0-T passes, the proposal is to cut to about 27 a side (for example fix k = 2.0 and choose n, stop and exit), decided before the freeze and before any P&L.
