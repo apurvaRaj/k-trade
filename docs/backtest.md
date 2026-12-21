@@ -109,6 +109,26 @@ Interpretation choices (spec v1.3 is silent; **all four confirmed by Raj on 21 D
    bound; projected trades are the passing signals inside the walk-forward test windows, each
    side at its best stop type, slot limits ignored. Threshold 300 is fixed in the code.
 
+## Spec v1.4 family ORB-T (frozen 21 Dec 2026)
+
+Code: `strategy/v14.py` (`OrbTStrategy`), registered as `orb_t` in `backtest/families.py`
+(spec version "1.4", 27 combinations a side with k fixed at 2.0, A10 reported only, holdout spent under family
+`orb`). It reuses ORB through a `_pre_rank_skip` hook in `strategy/orb.py`, which ORB leaves
+empty, so ORB's behaviour and golden hashes do not change. New pieces:
+
+- `InstrumentDay.sma50`, `sma50_lag10`, `cost_floor_pct`, filled by the universe builder
+  (`universe.trend_averages`, 60 prior daily bars needed).
+- `ExitPlan` on `EntryProposal` (quick-failure and trailing exits on closes); the runner applies
+  it in `_exits_on_close` with new exit reasons `fail` and `trail`. Proposals without a plan
+  behave exactly as before.
+- The engine and OMS ignore `exit_plan` today. Adding it to the runtime is required before any
+  paper use (spec v1.4 section 7).
+
+Raj froze the spec on 21 Dec. Runs, in order: the counts-only F0-T
+(`algot backtest precheck --env backtest --families orb_t`, which adds plain ORB as the
+calibration reference and judges the ORB-calibrated projection against 300), and only if it
+passes, `algot backtest research --env backtest --family orb_t`.
+
 ## Commands
 
 ```

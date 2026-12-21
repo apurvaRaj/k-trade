@@ -69,6 +69,12 @@ class InstrumentDay:
     prev_high: float | None = None
     prev_low: float | None = None
     vol_baseline_20: Sequence[float] | None = None
+    # Spec v1.4 only (None elsewhere): 50-session simple average of daily closes up to the
+    # previous session, the same average 10 sessions earlier, and the smallest stop distance
+    # (fraction of price) the cost floor allows for this instrument's bucket.
+    sma50: float | None = None
+    sma50_lag10: float | None = None
+    cost_floor_pct: float | None = None
 
     @property
     def tick(self) -> float:
