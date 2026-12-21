@@ -152,7 +152,7 @@ def summarise_precheck(
     for fam in sorted({k[0] for k in cells}):
         sides: dict[str, dict[str, object]] = {}
         total = 0
-        for side in ("long", "short"):
+        for side in (Side.LONG.value, Side.SHORT.value):  # the keys run_precheck stores
             by_stop: dict[str, int] = defaultdict(int)
             any_pass = False
             for (f, s, stop, _b), c in cells.items():
