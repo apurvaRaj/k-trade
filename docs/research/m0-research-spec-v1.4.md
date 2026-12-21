@@ -1,6 +1,6 @@
-# AlgoT M0 Research Specification v1.4 (DRAFT, not frozen)
+# AlgoT M0 Research Specification v1.4 (FROZEN 21 Dec 2026)
 
-Status: **draft for the owner's sign-off, 21 Dec 2026 (revision 2, after two external reviews the owner shared the same day).** No research run, the F0-T count included, uses this spec until the owner freezes it. Freezing fixes every rule, value, grid and decision rule below, including the F0-T rule; any later change creates v1.5. v1.2 and v1.3 stay frozen and unchanged. Date: 21 Dec 2026 · Milestone: M0 (research extension).
+Status: **FROZEN. The owner froze revision 2 on 21 Dec 2026 (14:26 IST, decision card "Freeze rev 2, run the count").** Revision 2 followed two external reviews the owner shared the same day. No research run, the F0-T count included, uses this spec until the owner freezes it. Freezing fixes every rule, value, grid and decision rule below, including the F0-T rule; any later change creates v1.5. v1.2 and v1.3 stay frozen and unchanged. Date: 21 Dec 2026 · Milestone: M0 (research extension).
 
 v1.4 adds one family, **ORB-T** (`orb_t`): the v1.2 ORB family with a daily-trend filter, a relative-strength filter, a cost-floor universe pre-filter and a choice of exit. It is a revised ORB, so it spends **ORB's one holdout run** (section 5). Every v1.2 rule, frozen value, gate and method applies unless a section below says "new". "v1.2 s4" points into `m0-research-spec-v1.2.md`.
 
