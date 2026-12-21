@@ -188,9 +188,9 @@ def test_f0t_holdout_scale_and_reference() -> None:
     assert len(CONFIGS["orb_t"]) == 9
     assert isinstance(CONFIGS["orb_t"]["n=5,atr"](Side.LONG), OrbTStrategy)
     cells = {
-        ("orb_t", "long", "n=5,atr", "A"): Cell(50, 40, 120),
-        ("orb_t", "short", "n=5,atr", "A"): Cell(50, 40, 100),
-        ("orb", "long", "n=5,atr", "A"): Cell(10, 5, 1),
+        ("orb_t", Side.LONG.value, "n=5,atr", "A"): Cell(50, 40, 120),
+        ("orb_t", Side.SHORT.value, "n=5,atr", "A"): Cell(50, 40, 100),
+        ("orb", Side.LONG.value, "n=5,atr", "A"): Cell(10, 5, 1),
     }
     s = summarise_precheck(cells, {"orb_t": 1.375, "orb": 1.375})
     assert s["orb_t"]["walk_forward_count"] == 220  # type: ignore[index]
